@@ -27,8 +27,6 @@ targets:
       - path: ../build/clicktype.pkdict
         buildPhase: resources
         optional: true
-    info:
-      path: ClickTypeApp/Info.plist
     entitlements:
       path: ClickTypeApp/ClickTypeApp.entitlements
     settings:
@@ -54,8 +52,6 @@ targets:
       - path: ../build/clicktype.pkdict
         buildPhase: resources
         optional: true
-    info:
-      path: ClickTypeKeyboard/Info.plist
     entitlements:
       path: ClickTypeKeyboard/ClickTypeKeyboard.entitlements
     settings:
