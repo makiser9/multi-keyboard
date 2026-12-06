@@ -111,6 +111,7 @@ jobs:
           unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" | grep -q 'Payload/.*\.app/Info\.plist'
           unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" | grep -q 'PlugIns/ClickTypeKeyboard\.appex/Info\.plist'
           unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" | grep -q 'clicktype.pkdict'
+          python3 tools/ci/verify_unsigned_ipa.py "$GITHUB_WORKSPACE/ClickType-unsigned.ipa"
           ls -lh "$GITHUB_WORKSPACE/ClickType-unsigned.ipa"
 
       - uses: actions/upload-artifact@v4
