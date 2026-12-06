@@ -379,7 +379,7 @@ extension OfflineWebAudioDictationController: WKUIDelegate, WKNavigationDelegate
     public func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationPolicy) -> Void
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         // 物理阻断 WKWebView 一切外部真实网络导航，仅允许虚拟安全源 `.invalid` 内联加载
         if let url = navigationAction.request.url,

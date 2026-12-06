@@ -1,5 +1,11 @@
 name: Unsigned IPA
 
+# Unsigned archive proves the project compiles and yields a sideloadable IPA.
+# Signed TestFlight uploads go through Codemagic workflow `clicktype-testflight`
+# (codemagic.yaml), using the existing `moxie` App Store Connect integration and
+# the stored `moxie_dist` distribution certificate. Do not add certificate
+# creation to this GitHub workflow.
+
 on:
   workflow_dispatch:
   push:
