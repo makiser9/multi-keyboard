@@ -1,0 +1,65 @@
+name: ClickType
+options:
+  bundleIdPrefix: app.clicktype.offline
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"
+    CLANG_CXX_LIBRARY: "libc++"
+    SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/Shared/ClickType-Bridging-Header.h"
+    HEADER_SEARCH_PATHS:
+      - "$(inherited)"
+      - "$(SRCROOT)/../engine/include"
+      - "$(SRCROOT)/../engine/src"
+
+targets:
+  ClickTypeApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: ClickTypeApp
+      - path: Shared
+      - path: ../engine/src
+      - path: ../build/clicktype.pkdict
+        buildPhase: resources
+        optional: true
+    info:
+      path: ClickTypeApp/Info.plist
+    entitlements:
+      path: ClickTypeApp/ClickTypeApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.clicktype.offline
+    dependencies:
+      - target: ClickTypeKeyboard
+        embed: true
+      - sdk: Speech.framework
+      - sdk: AVFoundation.framework
+
+  ClickTypeKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ClickTypeKeyboard
+      - path: Shared
+      - path: ../engine/src
+      - path: ../build/clicktype.pkdict
+        buildPhase: resources
+        optional: true
+    info:
+      path: ClickTypeKeyboard/Info.plist
+    entitlements:
+      path: ClickTypeKeyboard/ClickTypeKeyboard.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.clicktype.offline.keyboard
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: WebKit.framework
+      - sdk: Speech.framework
+      - sdk: AVFoundation.framework

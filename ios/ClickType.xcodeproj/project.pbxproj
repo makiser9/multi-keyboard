@@ -1,0 +1,255 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1000001 /* ClickTypeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000001; };
+		A1000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000002; };
+		A1000003 /* TypingSandboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000003; };
+		A1000004 /* PrivacyDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000004; };
+		A1000005 /* ClickTypePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005; };
+		A1000006 /* ClickTypeEngineBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006; };
+		A1000007 /* mmap_dict.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000007; };
+		A1000008 /* spelling_algebra.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000008; };
+		A1000009 /* user_learning.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000009; };
+		A1000010 /* viterbi_decoder.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000010; };
+		A1000011 /* purekey_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000011; };
+		A1000012 /* clicktype.pkdict in Resources */ = {isa = PBXBuildFile; fileRef = B1000012; };
+		A1000013 /* ClickTypeKeyboard.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C1000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+
+		A2000001 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001; };
+		A2000002 /* ClickTypeCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000002; };
+		A2000003 /* CandidateBarAndWaveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000003; };
+		A2000004 /* OfflineWebAudioDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000004; };
+		A2000005 /* ClickTypePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000005; };
+		A2000006 /* ClickTypeEngineBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000006; };
+		A2000007 /* mmap_dict.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000007; };
+		A2000008 /* spelling_algebra.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000008; };
+		A2000009 /* user_learning.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000009; };
+		A2000010 /* viterbi_decoder.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000010; };
+		A2000011 /* purekey_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000011; };
+		A2000012 /* clicktype.pkdict in Resources */ = {isa = PBXBuildFile; fileRef = B1000012; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D1000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F0000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E1000002;
+			remoteInfo = ClickTypeKeyboard;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D2000001 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A1000013 /* ClickTypeKeyboard.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		B1000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeApp/ClickTypeApp.swift; sourceTree = "<group>"; };
+		B1000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeApp/ContentView.swift; sourceTree = "<group>"; };
+		B1000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeApp/TypingSandboxView.swift; sourceTree = "<group>"; };
+		B1000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeApp/PrivacyDashboardView.swift; sourceTree = "<group>"; };
+		B1000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/ClickTypePreferences.swift; sourceTree = "<group>"; };
+		B1000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/ClickTypeEngineBridge.swift; sourceTree = "<group>"; };
+		B1000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ../engine/src/mmap_dict.cpp; sourceTree = "<group>"; };
+		B1000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ../engine/src/spelling_algebra.cpp; sourceTree = "<group>"; };
+		B1000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ../engine/src/user_learning.cpp; sourceTree = "<group>"; };
+		B1000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ../engine/src/viterbi_decoder.cpp; sourceTree = "<group>"; };
+		B1000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ../engine/src/purekey_c_api.cpp; sourceTree = "<group>"; };
+		B1000012 = {isa = PBXFileReference; lastKnownFileType = file; path = ../build/clicktype.pkdict; sourceTree = "<group>"; };
+		B1000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Shared/ClickType-Bridging-Header.h; sourceTree = "<group>"; };
+		B1000014 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ClickTypeApp/Info.plist; sourceTree = "<group>"; };
+		B1000015 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClickTypeApp/ClickTypeApp.entitlements; sourceTree = "<group>"; };
+
+		B2000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/KeyboardViewController.swift; sourceTree = "<group>"; };
+		B2000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/ClickTypeCanvasView.swift; sourceTree = "<group>"; };
+		B2000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/CandidateBarAndWaveView.swift; sourceTree = "<group>"; };
+		B2000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/OfflineWebAudioDictation.swift; sourceTree = "<group>"; };
+		B2000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ClickTypeKeyboard/Info.plist; sourceTree = "<group>"; };
+		B2000006 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClickTypeKeyboard/ClickTypeKeyboard.entitlements; sourceTree = "<group>"; };
+
+		C1000001 /* ClickTypeApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClickTypeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1000002 /* ClickTypeKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ClickTypeKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		G0000001 = {
+			isa = PBXGroup;
+			children = (
+				B1000001, B1000002, B1000003, B1000004, B1000014, B1000015,
+				B2000001, B2000002, B2000003, B2000004, B2000005, B2000006,
+				B1000005, B1000006, B1000013,
+				B1000007, B1000008, B1000009, B1000010, B1000011, B1000012,
+				C1000001, C1000002,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		E1000001 /* ClickTypeApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = H1000001;
+			buildPhases = (
+				P1000001 /* Sources */,
+				P1000002 /* Resources */,
+				D2000001 /* Embed App Extensions */,
+			);
+			buildRules = ();
+			dependencies = (
+				D3000001 /* PBXTargetDependency */,
+			);
+			name = ClickTypeApp;
+			productName = ClickTypeApp;
+			productReference = C1000001 /* ClickTypeApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		E1000002 /* ClickTypeKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = H1000002;
+			buildPhases = (
+				P2000001 /* Sources */,
+				P2000002 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = ClickTypeKeyboard;
+			productName = ClickTypeKeyboard;
+			productReference = C1000002 /* ClickTypeKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F0000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = H0000001;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (zh_CN, en);
+			mainGroup = G0000001;
+			targets = (
+				E1000001 /* ClickTypeApp */,
+				E1000002 /* ClickTypeKeyboard */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		P1000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A1000012);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		P2000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A2000012);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		P1000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A1000001, A1000002, A1000003, A1000004, A1000005, A1000006, A1000007, A1000008, A1000009, A1000010, A1000011);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		P2000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A2000001, A2000002, A2000003, A2000004, A2000005, A2000006, A2000007, A2000008, A2000009, A2000010, A2000011);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D3000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E1000002 /* ClickTypeKeyboard */;
+			targetProxy = D1000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		K0000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/Shared/ClickType-Bridging-Header.h";
+				SWIFT_VERSION = 5.0;
+				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../engine/include", "$(SRCROOT)/../engine/src");
+			};
+			name = Release;
+		};
+		K1000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ClickTypeApp/ClickTypeApp.entitlements;
+				INFOPLIST_FILE = ClickTypeApp/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = app.clicktype.offline;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		K2000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ClickTypeKeyboard/ClickTypeKeyboard.entitlements;
+				INFOPLIST_FILE = ClickTypeKeyboard/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = app.clicktype.offline.keyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		H0000001 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (K0000001);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		H1000001 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (K1000001);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		H2000001 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (K2000001);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F0000001 /* Project object */;
+}

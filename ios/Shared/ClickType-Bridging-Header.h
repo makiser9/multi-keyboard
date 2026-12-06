@@ -1,0 +1,6 @@
+#ifndef CLICKTYPE_BRIDGING_HEADER_H
+#define CLICKTYPE_BRIDGING_HEADER_H
+
+#include "purekey_engine.h"
+
+#endif /* CLICKTYPE_BRIDGING_HEADER_H */

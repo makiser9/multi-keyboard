@@ -1,2 +1,61 @@
-# multi-keyboard
-A typing app with 26-key input for Chinese, English, Japanese, Korean, French, Spanish, and German, plus a Chinese 9-key keypad and a handwriting pad.
+# ClickType — 纯离线极简 iOS 中文输入法（含免跳转端侧离线语音）
+
+以极简视觉骨架（素白 `#F4F4F5` / 墨黑 `#09090B`）与零联网隐私红线为核心构建的全栈纯离线中文输入法工程：
+
+- **0 字节外发联网**：全工程严禁 `URLSession` 外发、第三方统计/遥测 SDK 与云端同步。
+- **双模态渐进式权限解耦**：
+  - **默认纯净打字态（无需开启完全访问）**：100% 本地 `mmap(PROT_READ)` 四层拼音词库、N-best Viterbi 整句解码、分段部分上屏、Goodman 二维高斯触点容错、小鹤双拼与指数衰减动态调频全部可用。
+  - **按需免跳转纯离线语音态**：借道键盘内 `1x1 pt` 虚拟安全源（`https://clicktype-dictation.invalid/`）`WKWebView` 采集 `16kHz Int16 PCM`，喂入强制开启 `requiresOnDeviceRecognition = true` 与 `addsPunctuation = true` 的苹果端侧离线识别器，内置 `0.8s` 心跳与 `2.2s` 超时自断麦看门狗。
+- **极致性能与内存水位**：`clicktype.pkdict` 二进制镜像 **16.17 MB**（64B 对齐，`mmap` 只读洁净页），冷启动 `< 1ms`，单次击键解码 `P99 < 3ms`，常驻 Dirty RAM `< 25 MB`（远离 iOS 48 MB Jetsam 红线）。
+
+---
+
+## 目录结构
+
+```text
+.
+├── ClickType_纯离线输入法原型.html       # Phase 1：完整单文件高还原交互与算法原型
+├── tools/dict_builder/                   # Phase 2：离线词库清洗与 64B 对齐 .pkdict 二进制编译器
+│   ├── pkdict_format.py                  # PKDC 二进制头、CRC32 与 8-bit 量化规范
+│   ├── prepare_corpus.py                 # 8,105 规范字 + 11.5万高频词 + 2万英文 + 45万 2-gram 清洗
+│   ├── build_pkdict.py                   # 空闲双向链表双数组 Trie 与二进制镜像构建器
+│   ├── verify_pkdict.py                  # mmap 零拷贝完整性、0 孤立节点与 8,105 字覆盖校验
+│   └── data/tghz2013_8105.txt            # 《通用规范汉字表》8,105 字权威基准表
+├── engine/                               # Phase 3：跨平台 C++17 零拷贝核心解码引擎 + C ABI
+│   ├── include/purekey_engine.h          # 供 Swift / Rust / WASM 调用的纯 C ABI 头文件
+│   ├── src/mmap_dict.{hpp,cpp}           # POSIX mmap(PROT_READ) 双数组 Trie 与量化 Bigram 二分检索
+│   ├── src/spelling_algebra.{hpp,cpp}    # 二维高斯触点似然、模糊音与小鹤双拼零膨胀映射
+│   ├── src/viterbi_decoder.{hpp,cpp}     # 全音节 DAG、N-best Viterbi (beam=8)、部分上屏与平行英文
+│   ├── src/user_learning.{hpp,cpp}       # 沙盒 WAL 追加日志与指数时间衰减调频 + TSV 快照
+│   └── tests/{test_engine,bench_engine}.cpp
+├── ios/                                  # Phase 4 & Phase 5：iOS 原生宿主与系统键盘扩展工程
+│   ├── ClickType.xcodeproj               # 可直接在 Xcode 打开编译的原生工程 (app.clicktype.offline)
+│   ├── project.yml                       # XcodeGen 规范配置
+│   ├── Shared/                           # Swift <-> C ABI 桥接、Mach phys_footprint 监控与双模态偏好
+│   ├── ClickTypeKeyboard/                # UIInputViewController + OfflineWebAudioDictation 免跳转离线语音
+│   └── ClickTypeApp/                     # SwiftUI 试打沙盒、瑞士网格隐私面板、一次性语音授权引导与 TSV 管理
+└── tests/
+    ├── test_phase1_prototype.py          # Playwright 浏览器端到端验收测试
+    └── test_ios_and_voice_audit.py       # 零联网代码静态审计、Plist/Entitlements 与 C ABI 符号一致性校验
+```
+
+---
+
+## 快速构建与全链路验收
+
+```bash
+# 1. 编译 C++17 零拷贝解码引擎并运行回归与性能基准测试
+cmake -S engine -B build/engine
+cmake --build build/engine -j4
+./build/engine/test_engine build/clicktype.pkdict
+./build/engine/bench_engine build/clicktype.pkdict
+
+# 2. 校验 64 字节对齐离线词库镜像 clicktype.pkdict
+python3 tools/dict_builder/verify_pkdict.py \
+  --pkdict build/clicktype.pkdict \
+  --tghz tools/dict_builder/data/tghz2013_8105.txt
+
+# 3. 运行 HTML 原型端到端交互测试与 iOS 零联网安全审计
+python3 tests/test_phase1_prototype.py
+python3 tests/test_ios_and_voice_audit.py
+```

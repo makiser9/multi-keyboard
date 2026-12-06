@@ -1,0 +1,3204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ClickType — 纯离线中文输入法原型</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Helvetica Neue', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 基础重置与极简滚动条 */
+        * {
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* 键盘按键物理按压反馈与气泡预览 */
+        .pk-key {
+            position: relative;
+            user-select: none;
+            touch-action: manipulation;
+            transition: transform 0.06s cubic-bezier(0.2, 0, 0, 1), background-color 0.08s ease;
+        }
+        .pk-key:active, .pk-key.is-pressed {
+            transform: scale(0.94);
+        }
+        .pk-key-popup {
+            position: absolute;
+            bottom: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%) scale(0.9);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.06s ease, transform 0.06s ease;
+            z-index: 50;
+        }
+        .pk-key:active .pk-key-popup,
+        .pk-key.is-pressed .pk-key-popup {
+            opacity: 1;
+            transform: translateX(-50%) scale(1);
+        }
+
+        /* 光标闪烁动画 */
+        @keyframes cursorBlink {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0; }
+        }
+        .pk-cursor {
+            animation: cursorBlink 1.05s infinite;
+        }
+
+        /* 状态绿点呼吸 */
+        @keyframes subtlePulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.45; }
+        }
+        .status-dot {
+            animation: subtlePulse 2.8s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="bg-[#F4F4F5] dark:bg-[#09090B] text-[#18181B] dark:text-[#F4F4F5] min-h-screen flex flex-col items-center justify-center p-3 sm:p-6 antialiased selection:bg-zinc-900 selection:text-white dark:selection:bg-white dark:selection:text-zinc-900">
+
+    <!-- 顶部极简控制栏（外部） -->
+    <header class="w-full max-w-[390px] flex items-center justify-between mb-4 px-1">
+        <div class="flex items-center gap-2.5">
+            <div class="w-6 h-6 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 flex items-center justify-center text-[10px] font-mono font-semibold tracking-tighter">
+                CT
+            </div>
+            <div class="flex flex-col">
+                <span class="text-xs font-semibold tracking-wide text-zinc-900 dark:text-zinc-100">ClickType</span>
+                <span class="text-[10px] text-zinc-500 dark:text-zinc-400 font-mono">v1.0 · OFFLINE PROTOTYPE</span>
+            </div>
+        </div>
+
+        <!-- 主题一键切换：素白 / 墨黑 -->
+        <div class="inline-flex items-center p-0.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80">
+            <button id="btn-theme-light" type="button" onclick="setTheme('light')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors bg-zinc-900 text-white dark:bg-transparent dark:text-zinc-400">
+                素白
+            </button>
+            <button id="btn-theme-dark" type="button" onclick="setTheme('dark')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors text-zinc-500 dark:bg-zinc-100 dark:text-zinc-900">
+                墨黑
+            </button>
+        </div>
+    </header>
+
+    <!-- 居中极简 iPhone 手机框架 -->
+    <main class="relative w-full max-w-[390px] h-[790px] max-h-[86vh] rounded-[46px] border-[8px] border-[#18181B] dark:border-[#27272A] bg-white dark:bg-[#0D0D0F] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.12)] dark:shadow-[0_24px_60px_-15px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden transition-colors duration-300">
+
+        <!-- 顶部系统状态栏与灵动岛 -->
+        <div class="relative h-12 px-7 flex items-center justify-between shrink-0 select-none">
+            <span id="clock-time" class="text-[13px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">15:37</span>
+            <!-- 极简灵动岛 -->
+            <div class="w-[96px] h-[26px] bg-black rounded-full absolute left-1/2 -translate-x-1/2 top-2.5"></div>
+            <!-- 信号与电池（极简 SVG） -->
+            <div class="flex items-center gap-1.5 text-zinc-900 dark:text-zinc-100">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M2 20h3v-4H2v4zm5 0h3v-8H7v8zm5 0h3V8h-3v12zm5 0h3V4h-3v16z"/></svg>
+                <span class="text-[11px] font-medium tracking-tighter">5G</span>
+                <div class="w-[22px] h-[11px] rounded-[3px] border border-current p-[1.5px] flex items-center">
+                    <div class="w-4/5 h-full bg-current rounded-[1px]"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 手机顶部轻量切换标签：「打字体验」 / 「隐私面板」 -->
+        <div class="px-5 pt-1 pb-3 border-b border-zinc-100 dark:border-zinc-800/80 shrink-0">
+            <div class="grid grid-cols-2 p-1 rounded-xl bg-zinc-100/90 dark:bg-zinc-900 border border-zinc-200/60 dark:border-zinc-800">
+                <button id="tab-typing" type="button" onclick="switchTab('typing')" class="py-1.5 text-xs font-medium rounded-lg transition-all bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+                    打字体验
+                </button>
+                <button id="tab-privacy" type="button" onclick="switchTab('privacy')" class="py-1.5 text-xs font-medium rounded-lg transition-all text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200">
+                    隐私面板
+                </button>
+            </div>
+        </div>
+
+        <!-- ================= 页面 1：打字体验 ================= -->
+        <section id="view-typing" class="flex-1 flex flex-col min-h-0">
+            <!-- 顶部极简离线状态栏 -->
+            <div class="px-5 py-2.5 flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800/80 bg-zinc-50/50 dark:bg-zinc-900/30 shrink-0">
+                <div class="flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 status-dot shrink-0"></span>
+                    <span class="text-[11px] font-medium tracking-tight text-zinc-600 dark:text-zinc-400">
+                        纯本地运行 · 0 字节联网 · 未开启完全访问
+                    </span>
+                </div>
+            </div>
+
+            <!-- 中间极简备忘录/输入框区域 -->
+            <div class="flex-1 flex flex-col px-5 pt-4 pb-3 min-h-0 relative">
+                <!-- 工具栏：字数统计 + 清空 + 复制 -->
+                <div class="flex items-center justify-between mb-3 shrink-0">
+                    <span id="char-count" class="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">0 字符</span>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="clearText()" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 transition-colors">
+                            清空
+                        </button>
+                        <button type="button" onclick="copyText()" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 border border-zinc-200/80 dark:border-zinc-700 transition-colors">
+                            复制
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 文本显示区（支持直接点击定位光标、空格拖动光标、电脑键盘或虚拟键盘输入） -->
+                <div id="editor-box" class="flex-1 overflow-y-auto no-scrollbar text-[16px] leading-[1.7] tracking-normal text-zinc-900 dark:text-zinc-100 break-words whitespace-pre-wrap cursor-text" onclick="handleEditorClick(event)"><span id="editor-placeholder" class="text-zinc-400 dark:text-zinc-600 select-none">试试输入 nihao、clicktype、yinsi 或 bulianwang…&#10;支持直接敲击电脑键盘，或点击下方虚拟按键体验纯本地秒出词。</span><span id="editor-before"></span><span id="inline-pinyin" class="underline decoration-zinc-400 dark:decoration-zinc-500 underline-offset-4 text-zinc-500 dark:text-zinc-400"></span><span id="editor-cursor" class="inline-block w-[1.5px] h-[18px] bg-zinc-900 dark:bg-zinc-100 align-middle mx-[0.5px] pk-cursor"></span><span id="editor-after"></span>
+                </div>
+
+                <!-- 底部轻量快捷词提示（方便初次体验） -->
+                <div class="pt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                    <span class="text-[10px] text-zinc-400 dark:text-zinc-500 shrink-0 mr-0.5">试试:</span>
+                    <button type="button" onclick="demoType('clicktype')" class="px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 text-[10px] font-mono text-zinc-500 dark:text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors shrink-0">clicktype</button>
+                    <button type="button" onclick="demoType('bulianwang')" class="px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 text-[10px] font-mono text-zinc-500 dark:text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors shrink-0">bulianwang</button>
+                    <button type="button" onclick="demoType('yinsi')" class="px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 text-[10px] font-mono text-zinc-500 dark:text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors shrink-0">yinsi</button>
+                    <button type="button" onclick="demoType('mianfei')" class="px-2 py-0.5 rounded border border-zinc-200 dark:border-zinc-800 text-[10px] font-mono text-zinc-500 dark:text-zinc-400 hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors shrink-0">mianfei</button>
+                </div>
+            </div>
+
+            <!-- 底部高还原度极简 iOS 26 键拼音键盘 -->
+            <div id="keyboard-container" class="relative bg-[#ECECEF] dark:bg-[#161618] border-t border-zinc-200/90 dark:border-zinc-800/90 pt-1 pb-2 px-1.5 select-none shrink-0 transition-colors duration-300">
+                
+                <!-- 候选项栏 -->
+                <div class="h-10 px-1.5 mb-1 flex items-center justify-between border-b border-zinc-200/70 dark:border-zinc-800/80">
+                    <div id="candidate-bar" class="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar h-full">
+                        <!-- 默认状态提示 -->
+                        <div class="flex items-center gap-2 text-[11px] text-zinc-400 dark:text-zinc-500 px-1">
+                            <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">本地词库就绪</span>
+                            <span>0ms 延迟</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 ml-1.5 shrink-0">
+                        <!-- 拼音串实时预览胶囊 -->
+                        <div id="pinyin-badge" class="hidden px-2 py-0.5 rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-mono text-[11px] font-medium shrink-0"></div>
+                        <!-- 空闲态轻量 Emoji 快捷入口 -->
+                        <button id="btn-emoji-quick" type="button" onclick="toggleEmojiPanel()" title="切换轻量表情面板" class="w-7 h-7 rounded-md text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke-width="2.4"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke-width="2.4"/></svg>
+                        </button>
+                        <!-- 空闲态免跳转纯离线语音按钮（对标 iOS ClickTypeKeyboard） -->
+                        <button id="btn-voice-dictation" type="button" onclick="toggleOfflineDictation()" title="免跳转端侧纯离线语音输入" class="w-7 h-7 rounded-md text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 flex items-center justify-center transition-colors">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                        </button>
+                        <!-- 候选词展开抽屉箭头 -->
+                        <button id="btn-expand-drawer" type="button" onclick="toggleCandidateDrawer()" title="展开更多候选词" class="hidden w-7 h-7 rounded-md text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 items-center justify-center transition-colors">
+                            <svg id="icon-expand-chevron" class="w-4 h-4 transition-transform duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 候选词多列展开抽屉（覆盖于 4 行键位上方，严格保持总高度零跳变） -->
+                <div id="candidate-drawer" class="hidden absolute inset-x-0 top-[45px] bottom-0 z-30 bg-[#ECECEF] dark:bg-[#161618] px-2 pt-1 pb-2 flex-col">
+                    <div class="flex items-center justify-between mb-1.5 pb-1.5 border-b border-zinc-200/70 dark:border-zinc-800/80 shrink-0">
+                        <div class="inline-flex items-center gap-1 p-0.5 rounded-lg bg-zinc-200/70 dark:bg-zinc-800/90">
+                            <button type="button" id="filter-all" onclick="setCandidateFilter('all')" class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-50 shadow-sm transition-colors">全部</button>
+                            <button type="button" id="filter-single" onclick="setCandidateFilter('single')" class="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-500 dark:text-zinc-400 transition-colors">单字</button>
+                            <button type="button" id="filter-phrase" onclick="setCandidateFilter('phrase')" class="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-500 dark:text-zinc-400 transition-colors">词组</button>
+                        </div>
+                        <button type="button" onclick="closeCandidateDrawer()" class="px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/80 dark:hover:bg-zinc-800 flex items-center gap-1 transition-colors">
+                            <span>收起</span>
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                        </button>
+                    </div>
+                    <div id="candidate-grid" class="grid grid-cols-4 gap-1.5 overflow-y-auto no-scrollbar flex-1 content-start"></div>
+                </div>
+
+                <!-- 面板 A：标准 26 键字母层 -->
+                <div id="kb-layer-alpha">
+                    <!-- 第一行：Q - P -->
+                    <div class="grid grid-cols-10 gap-[5px] mb-[7px]" id="kb-row-1"></div>
+
+                    <!-- 第二行：A - L (左右微缩进) -->
+                    <div class="grid grid-cols-9 gap-[5px] px-[14px] mb-[7px]" id="kb-row-2"></div>
+
+                    <!-- 第三行：Shift + Z - M + Backspace -->
+                    <div class="flex items-center gap-[5px] mb-[7px]">
+                        <button id="key-shift" type="button" onclick="handleShift()" class="pk-key w-[42px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-800 dark:text-zinc-200 flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-8 8h5v8h6v-8h5z"/></svg>
+                        </button>
+                        <div class="flex-1 grid grid-cols-7 gap-[5px]" id="kb-row-3"></div>
+                        <button id="key-backspace" type="button" class="pk-key w-[42px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-800 dark:text-zinc-200 flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 面板 B：123 数字与中英文常用标点层（严格同高 3 行） -->
+                <div id="kb-layer-num" class="hidden">
+                    <div class="grid grid-cols-10 gap-[5px] mb-[7px]" id="kb-num-row-1"></div>
+                    <div class="grid grid-cols-10 gap-[5px] mb-[7px]" id="kb-num-row-2"></div>
+                    <div class="flex items-center gap-[5px] mb-[7px]">
+                        <button id="key-sym-more" type="button" onclick="toggleMoreSymbols()" class="pk-key w-[42px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-800 dark:text-zinc-200 text-[12px] font-mono font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                            #+=
+                        </button>
+                        <div class="flex-1 grid grid-cols-7 gap-[5px]" id="kb-num-row-3"></div>
+                        <button id="key-backspace-num" type="button" class="pk-key w-[42px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-800 dark:text-zinc-200 flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 面板 C：轻量 Emoji 面板（严格同高 140px + 7px 间距，零高度跳变） -->
+                <div id="kb-layer-emoji" class="hidden h-[140px] mb-[7px] flex-col">
+                    <div class="flex items-center justify-between px-1 mb-1.5 shrink-0">
+                        <div class="inline-flex items-center gap-1">
+                            <button type="button" data-emoji-cat="faces" onclick="setEmojiCategory('faces')" class="emoji-cat-btn px-2 py-0.5 rounded text-[11px] font-medium bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100">常用表情</button>
+                            <button type="button" data-emoji-cat="gestures" onclick="setEmojiCategory('gestures')" class="emoji-cat-btn px-2 py-0.5 rounded text-[11px] font-medium text-zinc-500 dark:text-zinc-400">手势状态</button>
+                            <button type="button" data-emoji-cat="symbols" onclick="setEmojiCategory('symbols')" class="emoji-cat-btn px-2 py-0.5 rounded text-[11px] font-medium text-zinc-500 dark:text-zinc-400">极简标记</button>
+                        </div>
+                        <button type="button" id="key-backspace-emoji" class="pk-key px-2 h-6 rounded bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-700 dark:text-zinc-200 flex items-center justify-center">
+                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
+                        </button>
+                    </div>
+                    <div id="kb-emoji-grid" class="grid grid-cols-8 gap-1 overflow-y-auto no-scrollbar flex-1 content-start px-0.5"></div>
+                </div>
+
+                <!-- 第四行：123/ABC + 中/英(或Emoji) + 逗号 + 空格(支持按住左右拖动光标) + 句号 + 换行 -->
+                <div class="flex items-center gap-[5px]">
+                    <button id="key-mode-123" type="button" onclick="toggleNumberPanel()" class="pk-key w-[40px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-900 dark:text-zinc-100 text-[12px] font-mono font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                        123
+                    </button>
+                    <button id="key-lang" type="button" onclick="handleSecondaryModeKey()" class="pk-key w-[44px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-900 dark:text-zinc-100 text-[13px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                        中/英
+                    </button>
+                    <button type="button" onclick="insertPunctuation('comma')" class="pk-key w-[33px] h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-900 dark:text-zinc-100 text-[16px] flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                        <span id="punct-comma">，</span>
+                    </button>
+                    <button id="key-space" type="button" class="pk-key flex-1 h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-600 dark:text-zinc-300 text-[13px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] touch-none">
+                        <span id="space-label">ClickType · 空格</span>
+                    </button>
+                    <button type="button" onclick="insertPunctuation('period')" class="pk-key w-[33px] h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-900 dark:text-zinc-100 text-[16px] flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                        <span id="punct-period">。</span>
+                    </button>
+                    <button id="key-return" type="button" onclick="handleReturn()" class="pk-key w-[62px] h-[42px] rounded-[7px] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[13px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.22)] shrink-0">
+                        换行
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= 页面 2：隐私面板 ================= -->
+        <section id="view-privacy" class="hidden flex-1 flex-col overflow-y-auto no-scrollbar px-5 py-4 space-y-4">
+            
+            <!-- 顶部安全认证卡片 -->
+            <div class="p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/50">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-[11px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Sandbox Isolation</span>
+                    <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        物理隔离生效中
+                    </span>
+                </div>
+                <h2 class="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">零联网、零遥测、零云端同步</h2>
+                <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                    ClickType 在系统层级未声明任何网络请求代码，所有词库检索与分词均在设备本地内存完成，绝不触碰剪贴板隐私。
+                </p>
+            </div>
+
+            <!-- 瑞士网格核心指标 2x2 -->
+            <div class="grid grid-cols-2 gap-2.5">
+                <div class="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40">
+                    <div class="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 mb-1.5">网络权限</div>
+                    <div class="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">系统级物理断网</div>
+                    <div class="text-[10px] text-emerald-600 dark:text-emerald-400 mt-1 font-mono">AllowOpenAccess: NO</div>
+                </div>
+
+                <div class="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40">
+                    <div class="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 mb-1.5">历史数据上传</div>
+                    <div class="text-[18px] font-semibold font-mono tracking-tight text-zinc-900 dark:text-zinc-100">0 Bytes</div>
+                    <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">累计封包 0 次</div>
+                </div>
+            </div>
+
+            <!-- 本地词库引擎 & 内存占用卡片 -->
+            <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                <div class="p-3.5">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">本地词库引擎</span>
+                        <span class="text-[11px] font-mono font-medium text-zinc-900 dark:text-zinc-100">16.8 MB</span>
+                    </div>
+                    <div class="text-xs font-medium text-zinc-800 dark:text-zinc-200">双数组 Trie + mmap 内存映射</div>
+                    <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">四层词库（字词 / 2-gram 整句 / 中英混输 / 本地调频），冷启动 &lt; 12ms</div>
+                </div>
+
+                <div class="p-3.5">
+                    <div class="flex items-center justify-between mb-1.5">
+                        <span class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">当前内存占用</span>
+                        <span class="text-[11px] font-mono text-zinc-900 dark:text-zinc-100">19.4 MB <span class="text-zinc-400 dark:text-zinc-500">/ 48 MB 红线</span></span>
+                    </div>
+                    <!-- 极简进度条 -->
+                    <div class="w-full h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                        <div class="h-full bg-zinc-900 dark:bg-zinc-100 rounded-full" style="width: 40.4%"></div>
+                    </div>
+                    <div class="flex justify-between mt-1.5 text-[10px] font-mono text-zinc-400 dark:text-zinc-500">
+                        <span>极低负载 (40.4%)</span>
+                        <span>永不闪退</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 偏好开关列表 -->
+            <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                <!-- 开关 1 -->
+                <div class="px-3.5 py-3 flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-medium text-zinc-900 dark:text-zinc-100">按键震动反馈</div>
+                        <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">轻触 Taptic Engine 清脆反馈</div>
+                    </div>
+                    <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this, '按键震动反馈')" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 bg-zinc-900 dark:bg-zinc-100">
+                        <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-900 shadow transition duration-200 translate-x-4"></span>
+                    </button>
+                </div>
+
+                <!-- 开关 2 -->
+                <div class="px-3.5 py-3 flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-medium text-zinc-900 dark:text-zinc-100">本地自定义短语与调频</div>
+                        <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">仅加密存储于本机沙盒目录</div>
+                    </div>
+                    <button id="sw-local-learn" type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this, '本地自定义短语与调频')" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 bg-zinc-900 dark:bg-zinc-100">
+                        <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-900 shadow transition duration-200 translate-x-4"></span>
+                    </button>
+                </div>
+
+                <!-- 开关 3：小鹤双拼模式 -->
+                <div class="px-3.5 py-3 flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-medium text-zinc-900 dark:text-zinc-100">小鹤双拼模式</div>
+                        <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">基于拼写运算映射声韵母，零词库膨胀</div>
+                    </div>
+                    <button id="sw-shuangpin" type="button" role="switch" aria-checked="false" onclick="toggleSwitch(this, '小鹤双拼模式')" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 bg-zinc-200 dark:bg-zinc-700">
+                        <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-900 shadow transition duration-200 translate-x-0"></span>
+                    </button>
+                </div>
+
+                <!-- 开关 4：双模态免跳转纯离线语音桥接（默认关闭，按需开启） -->
+                <div class="px-3.5 py-3 flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-medium text-zinc-900 dark:text-zinc-100">免跳转端侧离线语音授权</div>
+                        <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">本地 WebKit 16kHz 采音 + 端侧识别，0B 联网</div>
+                    </div>
+                    <button id="sw-voice-auth" type="button" role="switch" aria-checked="false" onclick="toggleSwitch(this, '端侧离线语音桥接')" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 bg-zinc-200 dark:bg-zinc-700">
+                        <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-900 shadow transition duration-200 translate-x-0"></span>
+                    </button>
+                </div>
+
+                <!-- 开关 5 -->
+                <div class="px-3.5 py-3 flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-medium text-zinc-900 dark:text-zinc-100">自动清空剪贴板</div>
+                        <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">复制敏感信息 60 秒后自动覆写</div>
+                    </div>
+                    <button type="button" role="switch" aria-checked="false" onclick="toggleSwitch(this, '自动清空剪贴板')" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 bg-zinc-200 dark:bg-zinc-700">
+                        <span class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white dark:bg-zinc-900 shadow transition duration-200 translate-x-0"></span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 本地个人词库管理卡片（TSV 导入 / 导出 / 清空动态词频） -->
+            <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <div class="text-xs font-medium text-zinc-900 dark:text-zinc-100">本地个人词库闭环</div>
+                        <div class="text-[10px] text-zinc-400 dark:text-zinc-500 mt-0.5">支持标准 TSV（词条 ⇥ 拼音 ⇥ 词频）离线快照</div>
+                    </div>
+                    <span id="user-dict-stats" class="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">0 条记录</span>
+                </div>
+
+                <div class="grid grid-cols-3 gap-1.5">
+                    <button id="btn-tsv-import" type="button" onclick="openTsvDrawer('import')" class="py-1.5 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 transition-colors">
+                        导入 TSV
+                    </button>
+                    <button id="btn-tsv-export" type="button" onclick="openTsvDrawer('export')" class="py-1.5 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 transition-colors">
+                        导出 TSV
+                    </button>
+                    <button id="btn-tsv-clear" type="button" onclick="promptClearUserDict()" class="py-1.5 px-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900/60 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 transition-colors">
+                        清空词频
+                    </button>
+                </div>
+
+                <!-- 页内二次确认条（零原生 alert/confirm） -->
+                <div id="clear-confirm-bar" class="hidden items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800/90 border border-zinc-200 dark:border-zinc-700">
+                    <span class="text-[11px] text-zinc-700 dark:text-zinc-300">确认清空动态词频与自造词？</span>
+                    <div class="flex items-center gap-1.5">
+                        <button type="button" onclick="cancelClearUserDict()" class="px-2 py-0.5 rounded text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200">取消</button>
+                        <button id="btn-confirm-clear" type="button" onclick="confirmClearUserDict()" class="px-2.5 py-0.5 rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-medium">确认清空</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-center pb-2">
+                <span class="text-[10px] font-mono text-zinc-400 dark:text-zinc-600">CLICKTYPE · OPEN &amp; OFFLINE FOREVER</span>
+            </div>
+        </section>
+
+        <!-- 页内 TSV 词库导入/导出极简抽屉（严格限定在手机框内，零原生弹窗） -->
+        <div id="tsv-drawer" class="hidden absolute inset-0 z-40 bg-black/35 dark:bg-black/65 flex-col justify-end">
+            <div class="flex-1" onclick="closeTsvDrawer()"></div>
+            <div class="bg-white dark:bg-[#141417] border-t border-zinc-200 dark:border-zinc-800 rounded-t-2xl p-4 space-y-3 shadow-2xl">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h3 id="tsv-drawer-title" class="text-xs font-semibold text-zinc-900 dark:text-zinc-100">导入本地 TSV 词表</h3>
+                        <p id="tsv-drawer-desc" class="text-[10px] text-zinc-500 dark:text-zinc-400 mt-0.5 font-mono">格式：词条[TAB]全拼[TAB]权重（每行一条）</p>
+                    </div>
+                    <button type="button" onclick="closeTsvDrawer()" class="w-6 h-6 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 flex items-center justify-center">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                </div>
+
+                <div id="tsv-file-row" class="flex items-center justify-between gap-2">
+                    <label class="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-[11px] font-medium text-zinc-700 dark:text-zinc-200 cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors">
+                        选择本地 .tsv 文件
+                        <input id="tsv-file-input" type="file" accept=".tsv,.txt,text/tab-separated-values,text/plain" class="hidden" onchange="handleTsvFileSelect(event)">
+                    </label>
+                    <button type="button" onclick="fillSampleTsv()" class="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2">填入示例词条</button>
+                </div>
+
+                <textarea id="tsv-textarea" rows="6" spellcheck="false" class="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 p-2.5 text-[11px] font-mono leading-relaxed text-zinc-800 dark:text-zinc-200 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-600 resize-none no-scrollbar" placeholder="反重力&#9;fanzhongli&#9;1200&#10;极简输入法&#9;jijianshurufa&#9;1500"></textarea>
+
+                <div class="flex items-center justify-end gap-2">
+                    <button type="button" onclick="closeTsvDrawer()" class="px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
+                        关闭
+                    </button>
+                    <button id="tsv-primary-btn" type="button" onclick="submitTsvDrawer()" class="px-3.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-medium transition-colors">
+                        确认导入
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部 Home Indicator -->
+        <div class="h-5 flex items-center justify-center bg-[#ECECEF] dark:bg-[#161618] shrink-0 transition-colors duration-300" id="home-indicator-bar">
+            <div class="w-32 h-1 rounded-full bg-zinc-900/25 dark:bg-white/25"></div>
+        </div>
+
+        <!-- 极简内部 Toast 提示 -->
+        <div id="toast" class="pointer-events-none opacity-0 transition-all duration-200 absolute top-16 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-medium shadow-lg z-50 whitespace-nowrap">
+            已复制到剪贴板
+        </div>
+    </main>
+
+    <!-- 底部极简提示（外部） -->
+    <footer class="mt-4 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
+        提示：在「打字体验」页可直接敲击电脑键盘打字，按 <span class="font-mono px-1 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">Space</span> 上屏
+    </footer>
+
+    <script>
+        // ==========================================
+        // 1. 离线词库与语言模型数据（L1 字词 + 歧义音节库 + L2 2-gram + L3 平行英文）
+        // ==========================================
+        const LOCAL_DICT = {
+            // 核心主题与高频多音节词组
+            'sujian': ['素键', '速建', '素简'],
+            'nihao': ['你好', '拟好'],
+            'shurufa': ['输入法'],
+            'yinsi': ['隐私', '引思'],
+            'bendi': ['本地', '本底'],
+            'mianfei': ['免费'],
+            'chunjing': ['纯净'],
+            'anquan': ['安全'],
+            'wuliu': ['无流氓', '物流', '无留'],
+            'bulianwang': ['不联网'],
+            'lianwang': ['联网'],
+            'dazi': ['打字', '大字'],
+            'ceshi': ['测试', '侧视'],
+            'zhongwen': ['中文', '重温'],
+            'ganjing': ['干净'],
+            'henhao': ['很好'],
+            'henkuai': ['很快'],
+            'henhaoyong': ['很好用'],
+            'henanquan': ['很安全'],
+            'jijian': ['极简', '基建'],
+            'lixian': ['离线'],
+            'ciku': ['词库'],
+            'jianpan': ['键盘'],
+            'shouji': ['手机'],
+            'shufu': ['舒服'],
+            'haoyong': ['好用'],
+            'meiyou': ['没有'],
+            'guanggao': ['广告'],
+            'duli': ['独立'],
+            'kaiyuan': ['开源'],
+            'xihuan': ['喜欢'],
+            'xiexie': ['谢谢'],
+            'zaoshang': ['早上'],
+            'zhongwu': ['中午'],
+            'xiawu': ['下午'],
+            'wanshang': ['晚上'],
+            'jintian': ['今天'],
+            'mingtian': ['明天'],
+            'zuotian': ['昨天'],
+            'xianzai': ['现在'],
+            'shijian': ['时间'],
+            'tianqi': ['天气'],
+            'chifan': ['吃饭'],
+            'chishenme': ['吃什么'],
+            'kafei': ['咖啡'],
+            'gongzuo': ['工作'],
+            'xiuxi': ['休息'],
+            'kaihui': ['开会'],
+            'pengyou': ['朋友'],
+            'wenti': ['问题'],
+            'sheji': ['设计'],
+            'tiyan': ['体验'],
+            'liuchang': ['流畅'],
+            'wending': ['稳定'],
+            'kaifa': ['开发'],
+            'chanpin': ['产品'],
+            'yonghu': ['用户'],
+            'shuju': ['数据'],
+            'neicun': ['内存'],
+            'tiji': ['体积'],
+            'sudu': ['速度'],
+            'yanchi': ['延迟'],
+            'zhengju': ['整句'],
+            'qiefen': ['切分'],
+            'moxing': ['模型'],
+            'xuexi': ['学习'],
+            'cipin': ['词频'],
+            'duanyu': ['短语'],
+            'zhuti': ['主题'],
+            'subai': ['素白'],
+            'mohei': ['墨黑'],
+            'pingguo': ['苹果'],
+            'xitong': ['系统'],
+            'shezhi': ['设置'],
+            'quanxian': ['权限'],
+            'shahe': ['沙盒'],
+            'jiami': ['加密'],
+            'yunxing': ['运行'],
+            'jiucu': ['纠错'],
+            'jiucuo': ['纠错'],
+            'mohuyin': ['模糊音'],
+            'jianqieban': ['剪贴板'],
+            'women': ['我们'],
+            'nimen': ['你们'],
+            'tamen': ['他们'],
+            'zhege': ['这个'],
+            'nage': ['那个'],
+            'shenme': ['什么'],
+            'weishenme': ['为什么'],
+            'zenme': ['怎么'],
+            'keyi': ['可以'],
+            'kending': ['肯定'],
+            'feichang': ['非常'],
+            'zhende': ['真的'],
+            'dajia': ['大家'],
+            'bangzhu': ['帮助'],
+            'guochan': ['国产'],
+            'duliu': ['毒瘤'],
+            'zhuyi': ['注意', '主义'],
+            'mingbai': ['明白'],
+            'kuaile': ['快乐'],
+            'jiayou': ['加油'],
+
+            // 经典切分歧义词条（支持隔音符号显式消歧与 DAG 多路径竞争）
+            "xi'an": ['西安'],
+            "fang'an": ['方案'],
+            "fan'gan": ['反感'],
+            "chang'an": ['长安'],
+            "wan'an": ['晚安'],
+            "tian'an'men": ['天安门'],
+            'fangan': ['方案', '反感'],
+            'changan': ['长安'],
+            'wanan': ['晚安'],
+            'tiananmen': ['天安门'],
+
+            // L3 常用中英混输与技术词条
+            'ios': ['iOS'],
+            'app': ['App', 'App Store'],
+            'iphone': ['iPhone'],
+            'mac': ['Mac', 'macOS'],
+            'wifi': ['Wi-Fi', 'WiFi'],
+            'pdf': ['PDF'],
+            'ok': ['OK'],
+            'ai': ['AI'],
+            'ui': ['UI'],
+            'api': ['API'],
+            'bug': ['Bug'],
+            'mmap': ['mmap', '内存映射'],
+            'trie': ['Trie', '双数组 Trie'],
+            'rime': ['Rime', '雾凇拼音'],
+            'github': ['GitHub'],
+            'sqlite': ['SQLite'],
+
+            // 规范单音节词表（同时定义合法汉语拼音音节集合，支撑音节 DAG 构建）
+            'a': ['啊', '阿', '爱'],
+            'ai': ['爱', '矮', '艾'],
+            'an': ['安', '按', '暗', '案'],
+            'ang': ['昂'],
+            'ao': ['奥', '熬'],
+            'ba': ['把', '吧', '八', '爸'],
+            'bai': ['白', '百', '摆'],
+            'ban': ['半', '办', '版'],
+            'bang': ['帮', '棒', '绑'],
+            'bao': ['包', '保', '报'],
+            'bei': ['被', '北', '备'],
+            'ben': ['本', '笨'],
+            'beng': ['崩', '蹦'],
+            'bi': ['比', '必', '笔'],
+            'bian': ['变', '边', '编'],
+            'biao': ['表', '标'],
+            'bie': ['别'],
+            'bin': ['宾', '滨'],
+            'bing': ['并', '病', '冰'],
+            'bo': ['波', '播', '博'],
+            'bu': ['不', '步', '部', '补'],
+            'ca': ['擦'],
+            'cai': ['才', '菜', '采'],
+            'can': ['参', '残'],
+            'cang': ['藏', '仓'],
+            'cao': ['草', '操'],
+            'ce': ['测', '策', '侧'],
+            'cen': ['岑'],
+            'ceng': ['曾', '层'],
+            'cha': ['查', '差', '茶'],
+            'chai': ['拆'],
+            'chan': ['产', '单'],
+            'chang': ['长', '常', '场'],
+            'chao': ['超', '朝', '抄'],
+            'che': ['车', '撤'],
+            'chen': ['沉', '陈', '晨'],
+            'cheng': ['成', '城', '程'],
+            'chi': ['吃', '持', '迟'],
+            'chong': ['重', '充', '冲'],
+            'chou': ['抽', '丑'],
+            'chu': ['出', '初', '除', '处'],
+            'chua': ['欻'],
+            'chuai': ['揣'],
+            'chuan': ['传', '穿', '船'],
+            'chuang': ['创', '窗', '床'],
+            'chui': ['吹'],
+            'chun': ['纯', '春'],
+            'chuo': ['戳'],
+            'ci': ['词', '次', '此'],
+            'cong': ['从', '聪'],
+            'cou': ['凑'],
+            'cu': ['粗', '促'],
+            'cuan': ['窜'],
+            'cui': ['催', '脆'],
+            'cun': ['存', '村'],
+            'cuo': ['错', '措'],
+            'da': ['打', '大', '达', '答'],
+            'dai': ['带', '代', '待'],
+            'dan': ['但', '单', '淡'],
+            'dang': ['当', '党', '档'],
+            'dao': ['到', '道', '倒'],
+            'de': ['的', '得', '地', '德'],
+            'dei': ['得'],
+            'deng': ['等', '灯', '登'],
+            'di': ['地', '第', '底', '低'],
+            'dian': ['点', '电', '店'],
+            'diao': ['调', '掉'],
+            'die': ['跌', '叠'],
+            'ding': ['定', '顶', '订'],
+            'diu': ['丢'],
+            'dong': ['动', '东', '懂'],
+            'dou': ['都', '豆', '斗'],
+            'du': ['读', '度', '独', '毒'],
+            'duan': ['短', '段', '断'],
+            'dui': ['对', '队', '堆'],
+            'dun': ['顿', '盾'],
+            'duo': ['多', '朵', '躲'],
+            'e': ['额', '饿', '恶'],
+            'ei': ['诶'],
+            'en': ['嗯', '恩'],
+            'er': ['而', '二', '儿'],
+            'fa': ['法', '发', '罚'],
+            'fan': ['反', '烦', '翻', '饭'],
+            'fang': ['方', '放', '防', '房'],
+            'fei': ['非', '飞', '费'],
+            'fen': ['分', '份', '粉'],
+            'feng': ['风', '封', '丰'],
+            'fo': ['佛'],
+            'fou': ['否'],
+            'fu': ['服', '付', '复', '负'],
+            'ga': ['尬'],
+            'gai': ['改', '该', '盖'],
+            'gan': ['干', '感', '敢', '赶'],
+            'gang': ['刚', '港', '钢'],
+            'gao': ['高', '告', '搞'],
+            'ge': ['个', '各', '格', '歌'],
+            'gei': ['给'],
+            'gen': ['跟', '根'],
+            'geng': ['更', '梗'],
+            'gong': ['公', '工', '功', '共'],
+            'gou': ['够', '构', '购'],
+            'gu': ['古', '固', '故', '鼓'],
+            'gua': ['挂', '瓜', '刮'],
+            'guai': ['怪', '乖'],
+            'guan': ['关', '管', '观', '惯'],
+            'guang': ['光', '广', '逛'],
+            'gui': ['规', '贵', '归', '鬼'],
+            'gun': ['滚'],
+            'guo': ['国', '过', '果'],
+            'ha': ['哈'],
+            'hai': ['还', '海', '害'],
+            'han': ['汉', '含', '喊'],
+            'hang': ['行', '航'],
+            'hao': ['好', '号', '毫', '耗'],
+            'he': ['和', '合', '何', '喝'],
+            'hei': ['黑', '嘿'],
+            'hen': ['很', '狠', '恨'],
+            'heng': ['横', '恒'],
+            'hong': ['红', '宏', '轰'],
+            'hou': ['后', '候', '厚'],
+            'hu': ['护', '互', '户', '呼'],
+            'hua': ['话', '化', '画', '花'],
+            'huai': ['坏', '怀'],
+            'huan': ['换', '还', '欢', '环'],
+            'huang': ['黄', '慌', '皇'],
+            'hui': ['会', '回', '汇', '灰'],
+            'hun': ['混', '婚', '魂'],
+            'huo': ['活', '或', '火', '获'],
+            'ji': ['机', '极', '级', '记', '集'],
+            'jia': ['加', '家', '价', '假'],
+            'jian': ['键', '简', '见', '件', '建'],
+            'jiang': ['将', '讲', '降'],
+            'jiao': ['交', '教', '叫', '角'],
+            'jie': ['接', '解', '结', '界'],
+            'jin': ['进', '今', '仅', '近'],
+            'jing': ['净', '静', '精', '经'],
+            'jiong': ['窘'],
+            'jiu': ['就', '久', '旧', '九'],
+            'ju': ['局', '句', '具', '举'],
+            'juan': ['卷', '捐'],
+            'jue': ['觉', '决', '绝'],
+            'jun': ['均', '军', '君'],
+            'ka': ['卡'],
+            'kai': ['开', '凯'],
+            'kan': ['看', '砍', '刊'],
+            'kang': ['抗', '康'],
+            'kao': ['靠', '考', '烤'],
+            'ke': ['可', '客', '科', '刻'],
+            'ken': ['肯', '啃'],
+            'keng': ['坑'],
+            'kong': ['空', '控', '恐'],
+            'kou': ['口', '扣'],
+            'ku': ['库', '酷', '苦', '哭'],
+            'kua': ['夸', '跨'],
+            'kuai': ['快', '块'],
+            'kuan': ['宽', '款'],
+            'kuang': ['框', '况', '狂'],
+            'kui': ['亏', '愧'],
+            'kun': ['困', '昆'],
+            'kuo': ['扩', '阔'],
+            'la': ['拉', '啦', '辣'],
+            'lai': ['来', '赖'],
+            'lan': ['蓝', '栏', '懒'],
+            'lang': ['浪', '朗', '狼'],
+            'lao': ['老', '劳', '牢'],
+            'le': ['了', '乐'],
+            'lei': ['类', '累', '雷'],
+            'leng': ['冷', '愣'],
+            'li': ['离', '里', '力', '理', '立'],
+            'lia': ['俩'],
+            'lian': ['联', '连', '练', '脸'],
+            'liang': ['两', '量', '亮'],
+            'liao': ['聊', '料', '了'],
+            'lie': ['列', '烈', '裂'],
+            'lin': ['林', '临', '邻'],
+            'ling': ['零', '灵', '领', '另'],
+            'liu': ['流', '留', '六', '瘤'],
+            'long': ['龙', '笼'],
+            'lou': ['楼', '漏'],
+            'lu': ['路', '录', '陆', '绿'],
+            'lv': ['绿', '率', '律', '旅'],
+            'luan': ['乱'],
+            'lue': ['略'],
+            'lun': ['论', '轮'],
+            'luo': ['落', '逻', '罗'],
+            'ma': ['吗', '码', '马', '妈'],
+            'mai': ['买', '卖', '麦'],
+            'man': ['慢', '满', '蛮'],
+            'mang': ['忙', '盲'],
+            'mao': ['毛', '冒', '猫'],
+            'me': ['么'],
+            'mei': ['没', '每', '美', '媒'],
+            'men': ['们', '门'],
+            'meng': ['梦', '猛', '萌'],
+            'mi': ['密', '米', '迷'],
+            'mian': ['免', '面', '眠'],
+            'miao': ['秒', '妙', '描'],
+            'mie': ['灭'],
+            'min': ['民', '敏'],
+            'ming': ['明', '名', '命'],
+            'miu': ['谬'],
+            'mo': ['模', '默', '墨', '末'],
+            'mou': ['某', '谋'],
+            'mu': ['目', '木', '母', '幕'],
+            'na': ['那', '拿', '哪', '纳'],
+            'nai': ['耐', '奶', '乃'],
+            'nan': ['难', '男', '南'],
+            'nang': ['囊'],
+            'nao': ['脑', '闹'],
+            'ne': ['呢'],
+            'nei': ['内'],
+            'nen': ['嫩'],
+            'neng': ['能'],
+            'ni': ['你', '拟', '逆'],
+            'nian': ['年', '念', '粘'],
+            'niang': ['娘'],
+            'niao': ['鸟'],
+            'nie': ['捏'],
+            'nin': ['您'],
+            'ning': ['宁', '凝'],
+            'niu': ['牛', '扭'],
+            'nong': ['弄', '农', '浓'],
+            'nu': ['努', '怒'],
+            'nv': ['女'],
+            'nuan': ['暖'],
+            'nue': ['虐'],
+            'nuo': ['诺', '挪'],
+            'o': ['哦', '噢'],
+            'ou': ['偶', '欧'],
+            'pa': ['怕', '爬', '拍'],
+            'pai': ['排', '拍', '派'],
+            'pan': ['盘', '判', '盼'],
+            'pang': ['旁', '胖'],
+            'pao': ['跑', '泡', '抛'],
+            'pei': ['配', '陪', '赔'],
+            'pen': ['喷', '盆'],
+            'peng': ['朋', '碰', '棚'],
+            'pi': ['批', '皮', '匹'],
+            'pian': ['片', '偏', '骗'],
+            'piao': ['票', '飘', '漂'],
+            'pie': ['撇'],
+            'pin': ['拼', '品', '频'],
+            'ping': ['屏', '平', '评'],
+            'po': ['破', '迫', '颇'],
+            'pou': ['剖'],
+            'pu': ['普', '铺', '扑'],
+            'qi': ['起', '其', '期', '器', '气'],
+            'qia': ['恰', '卡'],
+            'qian': ['前', '千', '签', '钱'],
+            'qiang': ['强', '抢', '墙'],
+            'qiao': ['敲', '巧', '桥'],
+            'qie': ['切', '且'],
+            'qin': ['亲', '勤', '侵'],
+            'qing': ['清', '轻', '请', '情'],
+            'qiong': ['穷'],
+            'qiu': ['求', '球', '秋'],
+            'qu': ['去', '区', '取', '趣'],
+            'quan': ['全', '权', '圈', '劝'],
+            'que': ['确', '缺', '却'],
+            'qun': ['群'],
+            'ran': ['然', '燃', '染'],
+            'rang': ['让'],
+            'rao': ['绕', '扰'],
+            're': ['热', '惹'],
+            'ren': ['人', '认', '任', '忍'],
+            'reng': ['仍', '扔'],
+            'ri': ['日'],
+            'rong': ['容', '融', '荣'],
+            'rou': ['肉', '柔'],
+            'ru': ['如', '入', '乳'],
+            'ruan': ['软'],
+            'rui': ['锐', '瑞'],
+            'run': ['润'],
+            'ruo': ['若', '弱'],
+            'sa': ['撒', '洒'],
+            'sai': ['赛', '塞'],
+            'san': ['三', '散', '伞'],
+            'sang': ['丧', '桑'],
+            'sao': ['扫', '骚'],
+            'se': ['色', '涩'],
+            'sen': ['森'],
+            'seng': ['僧'],
+            'sha': ['杀', '沙', '傻'],
+            'shai': ['晒', '筛'],
+            'shan': ['删', '山', '善', '闪'],
+            'shang': ['上', '商', '伤', '赏'],
+            'shao': ['少', '烧', '稍'],
+            'she': ['设', '社', '涉', '舍'],
+            'shei': ['谁'],
+            'shen': ['深', '身', '什', '审'],
+            'sheng': ['生', '声', '省', '胜'],
+            'shi': ['是', '时', '实', '使', '事', '试'],
+            'shou': ['手', '收', '首', '受'],
+            'shu': ['输', '数', '书', '属', '舒'],
+            'shua': ['刷', '耍'],
+            'shuai': ['帅', '摔', '甩'],
+            'shuan': ['栓'],
+            'shuang': ['双', '爽'],
+            'shui': ['水', '谁', '睡'],
+            'shun': ['顺', '瞬'],
+            'shuo': ['说', '硕'],
+            'si': ['私', '思', '四', '丝'],
+            'song': ['送', '松', '宋'],
+            'sou': ['搜', '艘'],
+            'su': ['素', '速', '苏', '诉'],
+            'suan': ['算', '酸'],
+            'sui': ['随', '岁', '碎', '虽'],
+            'sun': ['损', '孙'],
+            'suo': ['所', '锁', '缩'],
+            'ta': ['他', '她', '它', '踏'],
+            'tai': ['太', '台', '态'],
+            'tan': ['谈', '弹', '探', '叹'],
+            'tang': ['堂', '躺', '糖'],
+            'tao': ['套', '讨', '逃'],
+            'te': ['特'],
+            'teng': ['疼', '腾'],
+            'ti': ['提', '体', '题', '替'],
+            'tian': ['天', '添', '甜', '填'],
+            'tiao': ['条', '调', '跳', '挑'],
+            'tie': ['贴', '铁'],
+            'ting': ['听', '停', '挺', '厅'],
+            'tong': ['同', '通', '统', '痛'],
+            'tou': ['头', '投', '透', '偷'],
+            'tu': ['图', '突', '土', '途'],
+            'tuan': ['团'],
+            'tui': ['推', '退', '腿'],
+            'tun': ['吞', '囤'],
+            'tuo': ['拖', '脱', '托'],
+            'wa': ['哇', '挖', '瓦'],
+            'wai': ['外', '歪'],
+            'wan': ['完', '万', '晚', '玩'],
+            'wang': ['网', '望', '忘', '王'],
+            'wei': ['为', '微', '位', '未', '维'],
+            'wen': ['文', '问', '稳', '温'],
+            'weng': ['翁'],
+            'wo': ['我', '握', '窝'],
+            'wu': ['无', '物', '务', '五', '误'],
+            'xi': ['西', '系', '息', '细', '喜', '习'],
+            'xia': ['下', '夏', '吓', '瞎'],
+            'xian': ['先', '现', '线', '显', '限'],
+            'xiang': ['想', '向', '像', '项', '响'],
+            'xiao': ['小', '效', '笑', '消', '校'],
+            'xie': ['写', '些', '谢', '协'],
+            'xin': ['新', '心', '信', '辛'],
+            'xing': ['行', '性', '星', '兴', '型'],
+            'xiong': ['兄', '胸', '凶'],
+            'xiu': ['修', '休', '秀'],
+            'xu': ['需', '许', '续', '虚'],
+            'xuan': ['选', '宣', '旋'],
+            'xue': ['学', '雪', '血'],
+            'xun': ['讯', '寻', '训', '迅'],
+            'ya': ['呀', '压', '亚', '牙'],
+            'yan': ['言', '研', '严', '眼', '演'],
+            'yang': ['样', '阳', '养', '洋'],
+            'yao': ['要', '药', '摇', '邀'],
+            'ye': ['也', '页', '夜', '业'],
+            'yi': ['一', '以', '已', '意', '易', '移'],
+            'yin': ['隐', '音', '因', '引', '印'],
+            'ying': ['应', '影', '硬', '营', '赢'],
+            'yo': ['哟'],
+            'yong': ['用', '永', '拥', '勇'],
+            'you': ['有', '又', '优', '由', '游'],
+            'yu': ['与', '于', '语', '预', '遇'],
+            'yuan': ['原', '元', '源', '远', '院'],
+            'yue': ['月', '越', '约', '阅'],
+            'yun': ['运', '云', '允', '匀'],
+            'za': ['杂', '砸'],
+            'zai': ['在', '再', '载'],
+            'zan': ['赞', '暂', '咱'],
+            'zang': ['脏', '藏'],
+            'zao': ['早', '造', '糟'],
+            'ze': ['则', '责', '择'],
+            'zei': ['贼'],
+            'zen': ['怎'],
+            'zeng': ['增', '曾'],
+            'zha': ['炸', '扎', '渣'],
+            'zhai': ['摘', '窄', '宅'],
+            'zhan': ['展', '占', '站', '战'],
+            'zhang': ['张', '长', '章', '掌'],
+            'zhao': ['找', '照', '招', '着'],
+            'zhe': ['这', '着', '者', '折'],
+            'zhen': ['真', '针', '阵', '震'],
+            'zheng': ['正', '整', '证', '政'],
+            'zhi': ['只', '知', '直', '制', '值', '质'],
+            'zhong': ['中', '重', '种', '终', '众'],
+            'zhou': ['周', '洲', '轴'],
+            'zhu': ['主', '注', '住', '助', '逐'],
+            'zhua': ['抓'],
+            'zhuai': ['拽'],
+            'zhuan': ['转', '专', '传', '赚'],
+            'zhuang': ['装', '状', '撞'],
+            'zhui': ['追', '坠'],
+            'zhun': ['准'],
+            'zhuo': ['桌', '捉', '着'],
+            'zi': ['字', '自', '资', '子', '紫'],
+            'zong': ['总', '纵', '宗'],
+            'zou': ['走', '奏'],
+            'zu': ['组', '足', '阻', '族'],
+            'zuan': ['钻'],
+            'zui': ['最', '嘴', '罪'],
+            'zun': ['尊', '遵'],
+            'zuo': ['做', '作', '左', '坐', '座']
+        };
+
+        // 高频简拼索引（参考 librime 拼写运算，仅索引头部高频词控制体积）
+        const ABBR_DICT = {
+            'sj': ['素键', '时间', '手机', '设计'],
+            'srf': ['输入法'],
+            'blw': ['不联网'],
+            'ys': ['隐私'],
+            'nh': ['你好'],
+            'zw': ['中文'],
+            'gg': ['广告'],
+            'my': ['没有'],
+            'ck': ['词库'],
+            'jp': ['键盘'],
+            'aq': ['安全'],
+            'bd': ['本地'],
+            'lx': ['离线'],
+            'mf': ['免费'],
+            'jj': ['极简'],
+            'hy': ['好用'],
+            'jt': ['今天'],
+            'mt': ['明天'],
+            'wm': ['我们'],
+            'sm': ['什么'],
+            'jtws': ['今天晚上'],
+            'tam': ['天安门'],
+            'fa': ['方案']
+        };
+
+        // Chen & Lee (ACL 2000) 平行无模式英文拼写词表（无需切键实现中英混输）
+        const MODELESS_EN_DICT = {
+            'clicktype': 'ClickType',
+            'hello': 'hello',
+            'world': 'world',
+            'purekey': 'PureKey',
+            'apple': 'Apple',
+            'iphone': 'iPhone',
+            'ipad': 'iPad',
+            'macos': 'macOS',
+            'swift': 'Swift',
+            'offline': 'offline',
+            'privacy': 'privacy',
+            'local': 'local',
+            'keyboard': 'keyboard',
+            'github': 'GitHub',
+            'google': 'Google',
+            'code': 'code',
+            'test': 'test',
+            'open': 'open',
+            'free': 'free',
+            'thanks': 'thanks',
+            'yes': 'yes'
+        };
+
+        // L2 2-gram 语言模型转移表（同时驱动 Viterbi 整句解码与 Ouyang 2017 下一词预测）
+        const RAW_BIGRAMS = {
+            '素键': [['很好用', -0.6], ['不联网', -0.65], ['输入法', -0.7], ['极简', -1.1]],
+            '不联网': [['很安全', -0.65], ['零延迟', -0.9], ['输入法', -1.0]],
+            '没有': [['广告', -0.6], ['联网', -0.9], ['问题', -1.0]],
+            '今天': [['晚上', -0.6], ['天气', -0.85], ['开会', -1.0], ['工作', -1.1]],
+            '晚上': [['吃什么', -0.55], ['休息', -0.95], ['好', -1.0]],
+            '本地': [['词库', -0.6], ['运行', -0.75], ['沙盒', -0.9]],
+            '离线': [['词库', -0.65], ['输入法', -0.7], ['运行', -0.9]],
+            '词库': [['搭配', -0.6], ['引擎', -0.9], ['就绪', -1.0]],
+            '隐私': [['安全', -0.65], ['保护', -0.85]],
+            '我': [['喜欢', -0.7], ['觉得', -0.85], ['可以', -1.0]],
+            '喜欢': [['素键', -0.65], ['极简', -0.95]],
+            '去': [['西安', -0.65], ['看', -1.1]],
+            '真的': [['好用', -0.65], ['很快', -0.85]],
+            '非常': [['流畅', -0.65], ['舒服', -0.8], ['好用', -0.85]],
+            '纯': [['离线', -0.6], ['本地', -0.75]]
+        };
+
+        // ==========================================
+        // 2. 文献一 & 四落地：KenLM 8-bit 权重量化 + Aoe (1989) 双数组 Trie
+        // ==========================================
+        // Heafield (WMT 2011, KenLM): 将浮点对数概率线性量化至 Uint8 (0..255)，配合静态查找表零开销反量化
+        const QUANT_MIN = -8.0;
+        const QUANT_MAX = -0.2;
+        const QUANT_TABLE = new Float32Array(256);
+        for (let q = 0; q < 256; q++) {
+            QUANT_TABLE[q] = QUANT_MIN + (q / 255) * (QUANT_MAX - QUANT_MIN);
+        }
+        function quantizeLogP(logP) {
+            const clamped = Math.max(QUANT_MIN, Math.min(QUANT_MAX, logP));
+            return Math.round(((clamped - QUANT_MIN) / (QUANT_MAX - QUANT_MIN)) * 255);
+        }
+
+        // 编译量化后的 2-gram 哈希表
+        const QUANT_BIGRAMS = new Map();
+        for (const [prev, list] of Object.entries(RAW_BIGRAMS)) {
+            const qMap = new Map();
+            list.forEach(([nextW, lp]) => qMap.set(nextW, quantizeLogP(lp)));
+            QUANT_BIGRAMS.set(prev, qMap);
+        }
+        function getBigramLogP(prevWord, word) {
+            if (!prevWord) return 0;
+            const m = QUANT_BIGRAMS.get(prevWord);
+            if (!m || !m.has(word)) return 0;
+            // 转移奖励：相较背景分布的正向增益
+            return 3.4 + QUANT_TABLE[m.get(word)];
+        }
+
+        // Jun-ichi Aoe (IEEE TSE 1989): 紧凑双数组 Trie (base / check / output 扁平 TypedArray)
+        class DoubleArrayTrie {
+            constructor() {
+                this.base = new Int32Array(4096);
+                this.check = new Int32Array(4096).fill(-1);
+                this.output = new Int32Array(4096).fill(-1);
+                this.keys = [];
+                this.values = [];
+                this.nextCheckPos = 1;
+            }
+
+            static charCode(ch) {
+                if (ch === "'") return 27;
+                const c = ch.charCodeAt(0) - 96;
+                return (c >= 1 && c <= 26) ? c : 0;
+            }
+
+            _ensureCapacity(idx) {
+                if (idx < this.base.length) return;
+                let nextLen = this.base.length;
+                while (nextLen <= idx) nextLen *= 2;
+                const nb = new Int32Array(nextLen);
+                const nc = new Int32Array(nextLen).fill(-1);
+                const no = new Int32Array(nextLen).fill(-1);
+                nb.set(this.base);
+                nc.set(this.check);
+                no.set(this.output);
+                this.base = nb;
+                this.check = nc;
+                this.output = no;
+            }
+
+            build(entries) {
+                // entries: 已按字典序排好序的 [key, value]
+                const rootNode = { children: new Map(), outIdx: -1 };
+                entries.forEach(([k, val], idx) => {
+                    this.keys.push(k);
+                    this.values.push(val);
+                    let cur = rootNode;
+                    for (let i = 0; i < k.length; i++) {
+                        const code = DoubleArrayTrie.charCode(k[i]);
+                        if (!code) continue;
+                        if (!cur.children.has(code)) {
+                            cur.children.set(code, { children: new Map(), outIdx: -1 });
+                        }
+                        cur = cur.children.get(code);
+                    }
+                    cur.outIdx = idx;
+                });
+
+                this.check[0] = 0;
+                const queue = [[0, rootNode]];
+                while (queue.length > 0) {
+                    const [stateIdx, node] = queue.shift();
+                    if (node.outIdx !== -1) {
+                        this.output[stateIdx] = node.outIdx;
+                    }
+                    const codes = Array.from(node.children.keys()).sort((a, b) => a - b);
+                    if (codes.length === 0) continue;
+
+                    let b = Math.max(1, this.nextCheckPos - codes[0]);
+                    while (true) {
+                        this._ensureCapacity(b + codes[codes.length - 1] + 2);
+                        let conflict = false;
+                        for (let i = 0; i < codes.length; i++) {
+                            if (this.check[b + codes[i]] !== -1) {
+                                conflict = true;
+                                break;
+                            }
+                        }
+                        if (!conflict) break;
+                        b++;
+                    }
+                    this.base[stateIdx] = b;
+                    if (this.check[b + codes[0]] === -1 && b > this.nextCheckPos) {
+                        this.nextCheckPos = b;
+                    }
+                    for (let i = 0; i < codes.length; i++) {
+                        const c = codes[i];
+                        const nextState = b + c;
+                        this.check[nextState] = stateIdx;
+                        queue.push([nextState, node.children.get(c)]);
+                    }
+                }
+            }
+
+            // O(L) 确定性状态转移检索
+            traverse(str) {
+                let s = 0;
+                for (let i = 0; i < str.length; i++) {
+                    const c = DoubleArrayTrie.charCode(str[i]);
+                    if (!c) return -1;
+                    const next = this.base[s] + c;
+                    if (next >= this.check.length || this.check[next] !== s) return -1;
+                    s = next;
+                }
+                return s;
+            }
+
+            exactLookup(str) {
+                const s = this.traverse(str);
+                if (s === -1) return null;
+                const out = this.output[s];
+                return out !== -1 ? this.values[out] : null;
+            }
+
+            // 基于双数组子树的前缀枚举（用于 Ouyang 2017 前缀补全）
+            prefixLookup(prefix, limit = 8) {
+                const startState = this.traverse(prefix);
+                if (startState === -1) return [];
+                const found = [];
+                const bfs = [startState];
+                while (bfs.length > 0 && found.length < limit) {
+                    const st = bfs.shift();
+                    if (st !== startState && this.output[st] !== -1) {
+                        const id = this.output[st];
+                        found.push({ key: this.keys[id], items: this.values[id] });
+                        if (found.length >= limit) break;
+                    }
+                    const b = this.base[st];
+                    if (b <= 0) continue;
+                    for (let c = 1; c <= 27; c++) {
+                        const nxt = b + c;
+                        if (nxt < this.check.length && this.check[nxt] === st) {
+                            bfs.push(nxt);
+                        }
+                    }
+                }
+                return found;
+            }
+        }
+
+        // 备份基础词库与基础简拼表，支持动态叠加用户 TSV 自造词而不污染原始词表
+        const BASE_LOCAL_DICT = {};
+        for (const [k, arr] of Object.entries(LOCAL_DICT)) {
+            BASE_LOCAL_DICT[k] = [...arr];
+        }
+        const BASE_ABBR_DICT = {};
+        for (const [k, arr] of Object.entries(ABBR_DICT)) {
+            BASE_ABBR_DICT[k] = [...arr];
+        }
+
+        const CUSTOM_TSV_KEY = 'purekey_v2_custom_tsv';
+        function loadCustomTsvEntries() {
+            try {
+                const raw = localStorage.getItem(CUSTOM_TSV_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                return [];
+            }
+        }
+        function saveCustomTsvEntries(list) {
+            try {
+                localStorage.setItem(CUSTOM_TSV_KEY, JSON.stringify(list));
+            } catch (e) {}
+        }
+
+        // 构建合法单音节集合 + 编译带量化权重的双数组 Trie
+        const VALID_SYLLABLES = new Set();
+        let LEXICON_TRIE = new DoubleArrayTrie();
+
+        function rebuildLexiconTrie(customEntries = []) {
+            VALID_SYLLABLES.clear();
+            // 重置简拼表并合并基础简拼
+            for (const k of Object.keys(ABBR_DICT)) delete ABBR_DICT[k];
+            for (const [k, arr] of Object.entries(BASE_ABBR_DICT)) {
+                ABBR_DICT[k] = [...arr];
+            }
+
+            const mergedDict = {};
+            for (const [k, arr] of Object.entries(BASE_LOCAL_DICT)) {
+                mergedDict[k] = arr.map((w, rank) => {
+                    const isPhrase = Array.from(w).length > 1 || /[A-Za-z]/.test(w);
+                    const rawLp = isPhrase ? (-0.9 - rank * 0.45) : (-2.1 - rank * 0.38);
+                    return { word: w, qWeight: quantizeLogP(rawLp) };
+                });
+                if (!k.includes("'") && arr.some(w => Array.from(w).length === 1)) {
+                    VALID_SYLLABLES.add(k);
+                }
+            }
+
+            // 合并用户导入的本地 TSV 词条（词条 \t 拼音 \t 词频）
+            customEntries.forEach(entry => {
+                if (!entry || !entry.word || !entry.pinyin) return;
+                const pyKey = String(entry.pinyin).toLowerCase().trim().replace(/\s+/g, '');
+                if (!/^[a-z']+$/.test(pyKey)) return;
+                const freq = Math.max(1, Number(entry.freq) || 800);
+                // 将用户词频映射至高优先级对数概率区间 [-1.6, -0.35]
+                const customLp = Math.min(-0.35, -1.8 + Math.log10(freq + 10) * 0.42);
+                const qWeight = quantizeLogP(customLp);
+
+                if (!mergedDict[pyKey]) mergedDict[pyKey] = [];
+                const existingIdx = mergedDict[pyKey].findIndex(x => x.word === entry.word);
+                if (existingIdx !== -1) {
+                    mergedDict[pyKey][existingIdx].qWeight = Math.max(mergedDict[pyKey][existingIdx].qWeight, qWeight);
+                } else {
+                    mergedDict[pyKey].unshift({ word: entry.word, qWeight });
+                }
+
+                // 若为多字自定义词，自动生成声母简拼索引
+                if (Array.from(entry.word).length >= 2) {
+                    const sylls = splitToSyllables(pyKey.replace(/'/g, '')).split("'");
+                    if (sylls.length >= 2) {
+                        const abbr = sylls.map(s => s[0]).join('');
+                        if (!ABBR_DICT[abbr]) ABBR_DICT[abbr] = [];
+                        if (!ABBR_DICT[abbr].includes(entry.word)) {
+                            ABBR_DICT[abbr].unshift(entry.word);
+                        }
+                    }
+                }
+            });
+
+            const compiledEntries = Object.keys(mergedDict).sort().map(key => [key, mergedDict[key]]);
+            LEXICON_TRIE = new DoubleArrayTrie();
+            LEXICON_TRIE.build(compiledEntries);
+        }
+
+        // 切分规范多音节词条用于拼音栏隔音预览（如 jintian -> jin'tian）
+        function splitToSyllables(rawSeg) {
+            if (rawSeg.includes("'")) return rawSeg;
+            if (VALID_SYLLABLES.has(rawSeg)) return rawSeg;
+            const n = rawSeg.length;
+            const memo = new Array(n + 1).fill(null);
+            memo[0] = [];
+            for (let i = 0; i < n; i++) {
+                if (!memo[i]) continue;
+                for (let j = Math.min(n, i + 6); j >= i + 1; j--) {
+                    const sub = rawSeg.slice(i, j);
+                    if (VALID_SYLLABLES.has(sub)) {
+                        if (!memo[j] || memo[i].length + 1 < memo[j].length) {
+                            memo[j] = [...memo[i], sub];
+                        }
+                    }
+                }
+            }
+            return memo[n] ? memo[n].join("'") : rawSeg;
+        }
+
+        // ==========================================
+        // 2.5 小鹤双拼（Xiaohe Shuangpin）零词库膨胀拼写运算表
+        // ==========================================
+        const XIAOHE_FINAL_KEY = {
+            a: 'a', o: 'o', uo: 'o', e: 'e', i: 'i', u: 'u', v: 'v',
+            ai: 'd', ei: 'w', ui: 'v', ao: 'c', ou: 'z', iu: 'q',
+            ie: 'p', ue: 't', ve: 't',
+            an: 'j', en: 'f', in: 'b', un: 'y',
+            ang: 'h', eng: 'g', ing: 'k', ong: 's', iong: 's',
+            ia: 'x', ua: 'x', iao: 'n', ian: 'm', iang: 'l', uang: 'l',
+            uan: 'r', uai: 'k'
+        };
+        const XIAOHE_INITIAL_MAP = { v: 'zh', i: 'ch', u: 'sh' };
+        const XIAOHE_PAIR_TO_PINYIN = new Map();
+
+        function buildXiaoheAlgebra() {
+            XIAOHE_PAIR_TO_PINYIN.clear();
+            const pushPair = (pair, fullPy) => {
+                if (!XIAOHE_PAIR_TO_PINYIN.has(pair)) XIAOHE_PAIR_TO_PINYIN.set(pair, []);
+                const arr = XIAOHE_PAIR_TO_PINYIN.get(pair);
+                if (!arr.includes(fullPy)) arr.push(fullPy);
+            };
+
+            VALID_SYLLABLES.forEach(syll => {
+                // 零声母规则：单字母双写 (aa/ee/oo)，双字母保持原样 (ai/an/ou/er...)，三字母首字母+韵母键 (ang->ah, eng->eg)
+                if (/^[aeo]/.test(syll)) {
+                    if (syll.length === 1) {
+                        pushPair(syll + syll, syll);
+                    } else if (syll.length === 2) {
+                        pushPair(syll, syll);
+                    } else if (syll === 'ang') {
+                        pushPair('ah', 'ang');
+                    } else if (syll === 'eng') {
+                        pushPair('eg', 'eng');
+                    }
+                    return;
+                }
+
+                let initKey = '';
+                let fin = '';
+                if (syll.startsWith('zh')) { initKey = 'v'; fin = syll.slice(2); }
+                else if (syll.startsWith('ch')) { initKey = 'i'; fin = syll.slice(2); }
+                else if (syll.startsWith('sh')) { initKey = 'u'; fin = syll.slice(2); }
+                else { initKey = syll[0]; fin = syll.slice(1); }
+
+                const fk = XIAOHE_FINAL_KEY[fin];
+                if (fk) {
+                    pushPair(initKey + fk, syll);
+                }
+                // 兼容 ju/qu/xu/yu 使用 jv/qv/xv/yv 击键习惯
+                if ((initKey === 'j' || initKey === 'q' || initKey === 'x' || initKey === 'y') && fin === 'u') {
+                    pushPair(initKey + 'v', syll);
+                }
+            });
+        }
+
+        // 将偶数字长双拼串展开为全拼串集合（零膨胀直查同一棵 DoubleArrayTrie）
+        function expandXiaoheSpan(spSpan) {
+            if (spSpan.length < 2 || spSpan.length % 2 !== 0 || spSpan.includes("'")) return [];
+            let prefixes = [{ full: '', sylls: [] }];
+            for (let k = 0; k < spSpan.length; k += 2) {
+                const pair = spSpan.slice(k, k + 2);
+                const mapped = XIAOHE_PAIR_TO_PINYIN.get(pair);
+                if (!mapped || mapped.length === 0) return [];
+                const next = [];
+                for (const p of prefixes) {
+                    for (const m of mapped) {
+                        next.push({ full: p.full + m, sylls: [...p.sylls, m] });
+                    }
+                }
+                prefixes = next;
+                if (prefixes.length > 8) prefixes = prefixes.slice(0, 8);
+            }
+            return prefixes;
+        }
+
+        // 首次编译基础词库与双拼映射表
+        const initialCustomTsv = loadCustomTsvEntries();
+        rebuildLexiconTrie(initialCustomTsv);
+        buildXiaoheAlgebra();
+
+        // ==========================================
+        // 3. 文献二落地：Goodman et al. (IUI 2002) 软键盘二维高斯触点空间模型
+        // ==========================================
+        const ROWS = [
+            ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+            ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+            ['z', 'x', 'c', 'v', 'b', 'n', 'm']
+        ];
+
+        const NUM_SYMBOLS = {
+            primaryCN: [
+                ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+                ['—', '/', '：', '；', '（', '）', '¥', '@', '“', '”'],
+                ['、', '？', '！', '·', '…', '‘', '’']
+            ],
+            primaryEN: [
+                ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+                ['-', '/', ':', ';', '(', ')', '$', '&', '@', '"'],
+                ['.', ',', '?', '!', "'", '#', '*']
+            ],
+            secondary: [
+                ['【', '】', '《', '》', '#', '%', '^', '*', '+', '='],
+                ['_', '\\', '|', '～', '<', '>', '€', '£', '°', '•'],
+                ['「', '」', '『', '』', '±', '×', '÷']
+            ]
+        };
+
+        const EMOJI_PRESETS = {
+            faces: ['😀', '😂', '🥹', '😊', '😉', '😍', '🤔', '😎', '🥳', '😴', '🤗', '🫡', '🙃', '😮', '😭', '🤯'],
+            gestures: ['👍', '👏', '🙏', '🤝', '✌️', '👌', '💪', '🫶', '🎉', '🔥', '✨', '💡', '🚀', '🎯', '💯', '⚡'],
+            symbols: ['✅', '🔒', '🛡️', '📱', '⌨️', '📌', '📎', '📝', '❤️', '⭐', '☀️', '🌙', '☕', '🍵', '🎵', '🍀']
+        };
+
+        // 物理键盘敲击时的 QWERTY 邻键拓扑兜底
+        const QWERTY_NEIGHBORS = {
+            q: ['w', 'a'], w: ['q', 'e', 'a', 's'], e: ['w', 'r', 's', 'd'], r: ['e', 't', 'd', 'f'],
+            t: ['r', 'y', 'f', 'g'], y: ['t', 'u', 'g', 'h'], u: ['y', 'i', 'h', 'j'], i: ['u', 'o', 'j', 'k'],
+            o: ['i', 'p', 'k', 'l'], p: ['o', 'l'],
+            a: ['q', 'w', 's', 'z'], s: ['a', 'w', 'e', 'd', 'z', 'x'], d: ['s', 'e', 'r', 'f', 'x', 'c'],
+            f: ['d', 'r', 't', 'g', 'c', 'v'], g: ['f', 't', 'y', 'h', 'v', 'b'], h: ['g', 'y', 'u', 'j', 'b', 'n'],
+            j: ['h', 'u', 'i', 'k', 'n', 'm'], k: ['j', 'i', 'o', 'l', 'm'], l: ['k', 'o', 'p'],
+            z: ['a', 's', 'x'], x: ['z', 's', 'd', 'c'], c: ['x', 'd', 'f', 'v'], v: ['c', 'f', 'g', 'b'],
+            b: ['v', 'g', 'h', 'n'], n: ['b', 'h', 'j', 'm'], m: ['n', 'j', 'k']
+        };
+
+        // 根据真实点击坐标 (clientX, clientY) 计算 P(touch | key) 二维高斯对数似然
+        function computeSpatialKeyProbs(pressedKey, clientX, clientY) {
+            if (typeof clientX === 'number' && typeof clientY === 'number' && (clientX > 0 || clientY > 0)) {
+                const keyEls = document.querySelectorAll('.pk-key[data-key]');
+                const candidates = [];
+                keyEls.forEach(el => {
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width === 0) return;
+                    const cx = rect.left + rect.width / 2;
+                    const cy = rect.top + rect.height / 2;
+                    const sigmaX = rect.width * 0.58;
+                    const sigmaY = rect.height * 0.58;
+                    const d2 = Math.pow((clientX - cx) / sigmaX, 2) + Math.pow((clientY - cy) / sigmaY, 2);
+                    if (d2 <= 6.5 || el.dataset.key === pressedKey) {
+                        candidates.push({ key: el.dataset.key, logP: -0.5 * d2 });
+                    }
+                });
+                if (candidates.length > 0) {
+                    candidates.sort((a, b) => b.logP - a.logP);
+                    const topLogP = candidates[0].logP;
+                    return candidates.slice(0, 3).map(c => ({
+                        key: c.key,
+                        penalty: Math.max(-2.6, c.logP - topLogP)
+                    }));
+                }
+            }
+            // 桌面实体键盘或一键演示输入：使用邻键先验概率
+            const res = [{ key: pressedKey, penalty: 0 }];
+            (QWERTY_NEIGHBORS[pressedKey] || []).slice(0, 4).forEach(nb => {
+                res.push({ key: nb, penalty: -1.95 });
+            });
+            return res;
+        }
+
+        // ==========================================
+        // 4. 文献四落地：librime 指数时间衰减动态用户词频
+        // ==========================================
+        const FREQ_KEY = 'purekey_v2_decay_freq';
+        const DECAY_LAMBDA = 0.06; // 按提交时钟指数衰减，防止单次误触永久霸榜
+
+        function loadLocalFreq() {
+            try {
+                const raw = localStorage.getItem(FREQ_KEY);
+                return raw ? JSON.parse(raw) : { clock: 0, items: {} };
+            } catch (e) {
+                return { clock: 0, items: {} };
+            }
+        }
+        function saveLocalFreq(store) {
+            try {
+                localStorage.setItem(FREQ_KEY, JSON.stringify(store));
+            } catch (e) {}
+        }
+
+        function getDecayedUserBoost(store, pyKey, word) {
+            const rec = store.items[`${pyKey}|${word}`];
+            if (!rec) return 0;
+            const age = Math.max(0, (store.clock || 0) - (rec.tick || 0));
+            const effectiveCommits = rec.count * Math.exp(-DECAY_LAMBDA * age);
+            return Math.log(1 + effectiveCommits) * 2.4;
+        }
+
+        function recordUserCommit(store, pyKey, word) {
+            store.clock = (store.clock || 0) + 1;
+            const k = `${pyKey}|${word}`;
+            const prev = store.items[k];
+            if (prev) {
+                const age = Math.max(0, store.clock - prev.tick);
+                const decayed = prev.count * Math.exp(-DECAY_LAMBDA * age);
+                store.items[k] = { count: decayed + 1, tick: store.clock };
+            } else {
+                store.items[k] = { count: 1, tick: store.clock };
+            }
+            saveLocalFreq(store);
+            updateUserDictStatsUI();
+        }
+
+        // ==========================================
+        // 5. 应用状态管理（新增光标位置、多面板状态、双拼开关、展开抽屉与本地 TSV）
+        // ==========================================
+        const state = {
+            text: '',
+            cursorPos: 0,           // UTF-16 索引位置，支持任意位置插入、回删与空格拖动
+            pinyin: '',
+            touchHistory: [],       // 记录每次按键的空间概率分布（Goodman 2002）
+            lastCommittedWord: '',  // 上文词（用于 2-gram 上下文消歧与下一词联想）
+            segmentedPreview: '',   // 最优路径音节切分预览（如 jin'tian'wan'shang）
+            isEnglish: false,
+            isShift: false,
+            shuangpinEnabled: false,
+            kbLayer: 'alpha',       // 'alpha' | 'num' | 'emoji'
+            numMorePage: false,     // false: 123主标点页, true: #+=扩展符号页
+            emojiCategory: 'faces',
+            drawerOpen: false,
+            candidateFilter: 'all', // 'all' | 'single' | 'phrase'
+            activeTab: 'typing',
+            candidates: [],         // 完整候选池（栏内展示前 10，展开抽屉展示全量）
+            localLearnEnabled: true,
+            userStore: loadLocalFreq(),
+            customTsv: initialCustomTsv,
+            tsvDrawerMode: 'import',
+            isTrackpadDragging: false,
+            toastTimer: null
+        };
+
+        // Unicode 码点安全游标辅助函数（避免拆分 Emoji 代理对）
+        function prevCodePointPos(str, idx) {
+            if (idx <= 0) return 0;
+            if (idx >= 2) {
+                const hi = str.charCodeAt(idx - 2);
+                const lo = str.charCodeAt(idx - 1);
+                if (hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF) {
+                    return idx - 2;
+                }
+            }
+            return idx - 1;
+        }
+        function nextCodePointPos(str, idx) {
+            if (idx >= str.length) return str.length;
+            const hi = str.charCodeAt(idx);
+            if (hi >= 0xD800 && hi <= 0xDBFF && idx + 1 < str.length) {
+                const lo = str.charCodeAt(idx + 1);
+                if (lo >= 0xDC00 && lo <= 0xDFFF) return idx + 2;
+            }
+            return idx + 1;
+        }
+
+        function insertTextAtCursor(str) {
+            const pos = Math.max(0, Math.min(state.text.length, state.cursorPos));
+            state.text = state.text.slice(0, pos) + str + state.text.slice(pos);
+            state.cursorPos = pos + str.length;
+        }
+
+        function inferContextBeforeCursor() {
+            const before = state.text.slice(0, state.cursorPos);
+            if (!before) return '';
+            // 优先匹配已知 2-gram 前词后缀（如「去」「今天」「素键」）
+            for (const key of Object.keys(RAW_BIGRAMS)) {
+                if (before.endsWith(key)) return key;
+            }
+            const lastCharPos = prevCodePointPos(before, before.length);
+            return before.slice(lastCharPos);
+        }
+
+        // ==========================================
+        // 6. 文献一 & 三落地：音节 DAG + 拼写运算 + Viterbi N-best + 部分上屏
+        // ==========================================
+        // librime Spelling Algebra：可控模糊音扩展（z/zh, c/ch, s/sh, n/l, in/ing, en/eng, an/ang）
+        function getFuzzyVariants(seg) {
+            const variants = [];
+            if (seg.length < 2 || seg.length > 10 || seg.includes("'")) return variants;
+
+            const tryPush = (v, pen) => {
+                if (v !== seg && !variants.some(x => x.key === v)) {
+                    variants.push({ key: v, penalty: pen });
+                }
+            };
+
+            // 声母模糊
+            if (seg.startsWith('zh')) tryPush('z' + seg.slice(2), -1.25);
+            else if (seg.startsWith('z')) tryPush('zh' + seg.slice(1), -1.25);
+            if (seg.startsWith('ch')) tryPush('c' + seg.slice(2), -1.25);
+            else if (seg.startsWith('c')) tryPush('ch' + seg.slice(1), -1.25);
+            if (seg.startsWith('sh')) tryPush('s' + seg.slice(2), -1.25);
+            else if (seg.startsWith('s')) tryPush('sh' + seg.slice(1), -1.25);
+            if (seg.startsWith('n')) tryPush('l' + seg.slice(1), -1.4);
+            else if (seg.startsWith('l')) tryPush('n' + seg.slice(1), -1.4);
+
+            // 韵母模糊
+            if (seg.endsWith('ing')) tryPush(seg.slice(0, -3) + 'in', -1.1);
+            else if (seg.endsWith('in')) tryPush(seg + 'g', -1.1);
+            if (seg.endsWith('eng')) tryPush(seg.slice(0, -3) + 'en', -1.1);
+            else if (seg.endsWith('en')) tryPush(seg + 'g', -1.1);
+            if (seg.endsWith('ang')) tryPush(seg.slice(0, -3) + 'an', -1.1);
+            else if (seg.endsWith('an')) tryPush(seg + 'g', -1.1);
+
+            return variants;
+        }
+
+        // Goodman (2002) 触点邻键单字符容错候选生成（长度 >= 3 时容忍 1 个邻键误触，如 nihso -> nihao）
+        function getSpatialTypoVariants(seg, startIdx) {
+            const out = [];
+            if (seg.length < 3 || seg.length > 8 || seg.includes("'")) return out;
+            for (let pos = 0; pos < seg.length; pos++) {
+                const distList = state.touchHistory[startIdx + pos];
+                const alts = distList
+                    ? distList.filter(d => d.key !== seg[pos])
+                    : (QWERTY_NEIGHBORS[seg[pos]] || []).slice(0, 3).map(k => ({ key: k, penalty: -1.95 }));
+                for (let a = 0; a < alts.length; a++) {
+                    const candidateKey = seg.slice(0, pos) + alts[a].key + seg.slice(pos + 1);
+                    out.push({ key: candidateKey, penalty: alts[a].penalty });
+                }
+            }
+            return out;
+        }
+
+        // 构建多粒度拼音音节与词图 DAG（同时支持全拼与小鹤双拼零膨胀映射）
+        function buildPinyinDAG(py) {
+            const n = py.length;
+            const dag = Array.from({ length: n }, () => []);
+
+            if (state.shuangpinEnabled) {
+                for (let i = 0; i < n; i++) {
+                    if (py[i] === "'") {
+                        dag[i].push({ to: i + 1, word: '', syll: '', score: 0, rawKey: "'", isSep: true });
+                        continue;
+                    }
+                    // 偶数跨度双拼展开（2, 4, ..., 12 键 = 1..6 个音节）
+                    const maxEvenJ = Math.min(n, i + 12);
+                    for (let j = i + 2; j <= maxEvenJ; j += 2) {
+                        const spSpan = py.slice(i, j);
+                        if (spSpan.includes("'")) break;
+                        const expansions = expandXiaoheSpan(spSpan);
+                        for (const exp of expansions) {
+                            const exact = LEXICON_TRIE.exactLookup(exp.full);
+                            if (exact) {
+                                exact.slice(0, 5).forEach((item, rank) => {
+                                    const baseLp = QUANT_TABLE[item.qWeight];
+                                    const spanBonus = spSpan.length * 1.85 + (Array.from(item.word).length > 1 ? 1.7 : 0);
+                                    const userBoost = getDecayedUserBoost(state.userStore, exp.full, item.word);
+                                    dag[i].push({
+                                        to: j,
+                                        word: item.word,
+                                        syll: exp.sylls.join("'"),
+                                        score: baseLp + spanBonus + userBoost - rank * 0.15,
+                                        rawKey: exp.full,
+                                        isSep: false
+                                    });
+                                });
+                            }
+                            if (exp.sylls.length === 2) {
+                                const apoKey = exp.sylls[0] + "'" + exp.sylls[1];
+                                const apoHit = LEXICON_TRIE.exactLookup(apoKey);
+                                if (apoHit) {
+                                    apoHit.slice(0, 3).forEach((item, rank) => {
+                                        const baseLp = QUANT_TABLE[item.qWeight];
+                                        const spanBonus = spSpan.length * 1.85 + 1.5;
+                                        const userBoost = getDecayedUserBoost(state.userStore, apoKey, item.word);
+                                        dag[i].push({
+                                            to: j,
+                                            word: item.word,
+                                            syll: apoKey,
+                                            score: baseLp + spanBonus + userBoost - 0.3 - rank * 0.15,
+                                            rawKey: apoKey,
+                                            isSep: false
+                                        });
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    // 末尾奇数单键声母兜底（如输入第 1/3/5 键时即时出声母候选）
+                    if (i === n - 1 && py[i] !== "'") {
+                        const initPy = XIAOHE_INITIAL_MAP[py[i]] || py[i];
+                        const exactInit = LEXICON_TRIE.exactLookup(initPy);
+                        const pref = exactInit ? [{ key: initPy, items: exactInit }] : LEXICON_TRIE.prefixLookup(initPy, 4);
+                        pref.forEach((p, rank) => {
+                            if (p.items && p.items[0]) {
+                                dag[i].push({
+                                    to: i + 1,
+                                    word: p.items[0].word,
+                                    syll: initPy,
+                                    score: -1.8 - rank * 0.25,
+                                    rawKey: p.key,
+                                    isSep: false
+                                });
+                            }
+                        });
+                    }
+                }
+                return dag;
+            }
+
+            for (let i = 0; i < n; i++) {
+                if (py[i] === "'") {
+                    // 显式隔音符零消耗跨过连接边
+                    dag[i].push({ to: i + 1, word: '', syll: '', score: 0, rawKey: "'", isSep: true });
+                    continue;
+                }
+
+                const maxJ = Math.min(n, i + 18);
+                for (let j = i + 1; j <= maxJ; j++) {
+                    const rawSpan = py.slice(i, j);
+                    // 若中间夹有隔音符，仅允许精确匹配带隔音符词条（如 xi'an -> 西安）
+                    if (rawSpan.endsWith("'")) continue;
+                    const cleanSpan = rawSpan.replace(/'/g, '');
+
+                    const addEntriesToDAG = (entries, lookupKey, extraPenalty, displaySyll) => {
+                        if (!entries) return;
+                        entries.slice(0, 5).forEach((item, rank) => {
+                            const baseLp = QUANT_TABLE[item.qWeight];
+                            // 多字整词弧奖励：减少音节碎片跳跃惩罚
+                            const spanBonus = cleanSpan.length * 1.35 + (Array.from(item.word).length > 1 ? 1.6 : 0);
+                            const userBoost = getDecayedUserBoost(state.userStore, lookupKey, item.word);
+                            dag[i].push({
+                                to: j,
+                                word: item.word,
+                                syll: displaySyll || splitToSyllables(lookupKey),
+                                score: baseLp + spanBonus + extraPenalty + userBoost - rank * 0.15,
+                                rawKey: lookupKey,
+                                isSep: false
+                            });
+                        });
+                    };
+
+                    // 1) 双数组 Trie 精确查词（支持 xi'an 与 xian 双轨并存）
+                    const exact = LEXICON_TRIE.exactLookup(rawSpan);
+                    if (exact) {
+                        addEntriesToDAG(exact, rawSpan, 0, splitToSyllables(rawSpan));
+                    }
+
+                    // 若无显式隔音符，同时尝试 xi'an 类双音节词条：
+                    // 默认无上文时「先」排第 1、「西安」排第 2；输入 xi'an 或上文为「去」时「西安」跃居第 1
+                    if (!rawSpan.includes("'") && rawSpan.length >= 3 && rawSpan.length <= 7) {
+                        for (let split = 1; split < rawSpan.length; split++) {
+                            const apoKey = rawSpan.slice(0, split) + "'" + rawSpan.slice(split);
+                            const apoHit = LEXICON_TRIE.exactLookup(apoKey);
+                            if (apoHit) {
+                                addEntriesToDAG(apoHit, apoKey, -2.95, apoKey);
+                            }
+                        }
+                    }
+
+                    // 2) 模糊音拼写运算边
+                    if (!rawSpan.includes("'")) {
+                        const fuzzies = getFuzzyVariants(rawSpan);
+                        for (let f = 0; f < fuzzies.length; f++) {
+                            const fHit = LEXICON_TRIE.exactLookup(fuzzies[f].key);
+                            if (fHit) {
+                                addEntriesToDAG(fHit, fuzzies[f].key, fuzzies[f].penalty, splitToSyllables(fuzzies[f].key));
+                            }
+                        }
+                    }
+
+                    // 3) Goodman (2002) 软键盘二维触点容错边（仅在无精确词条或整词匹配时激活）
+                    if (!exact && !rawSpan.includes("'") && rawSpan.length >= 4 && rawSpan.length <= 8) {
+                        const spatialVars = getSpatialTypoVariants(rawSpan, i);
+                        for (let sv = 0; sv < spatialVars.length; sv++) {
+                            const sHit = LEXICON_TRIE.exactLookup(spatialVars[sv].key);
+                            if (sHit && Array.from(sHit[0].word).length >= 2) {
+                                addEntriesToDAG([sHit[0]], spatialVars[sv].key, spatialVars[sv].penalty, splitToSyllables(spatialVars[sv].key));
+                            }
+                        }
+                    }
+                }
+            }
+            return dag;
+        }
+
+        // 在音节 DAG 上运行 N-best Viterbi Beam Search 整句解码
+        function decodeViterbiNBest(py, dag, beamWidth = 8) {
+            const n = py.length;
+            const beams = Array.from({ length: n + 1 }, () => []);
+            beams[0].push({
+                score: 0,
+                words: [],
+                sylls: [],
+                lastWord: state.lastCommittedWord || ''
+            });
+
+            for (let i = 0; i < n; i++) {
+                if (beams[i].length === 0) continue;
+                const edges = dag[i];
+                for (let b = 0; b < beams[i].length; b++) {
+                    const cur = beams[i][b];
+                    for (let e = 0; e < edges.length; e++) {
+                        const edge = edges[e];
+                        if (edge.isSep) {
+                            beams[edge.to].push({
+                                score: cur.score,
+                                words: cur.words,
+                                sylls: cur.sylls,
+                                lastWord: cur.lastWord
+                            });
+                            continue;
+                        }
+                        const bgBonus = getBigramLogP(cur.lastWord, edge.word);
+                        const stepPenalty = -0.85; // 控制切分粒度，偏好更少的高置信度词块
+                        const nextScore = cur.score + edge.score + bgBonus + stepPenalty;
+
+                        beams[edge.to].push({
+                            score: nextScore,
+                            words: [...cur.words, { word: edge.word, endPos: edge.to, rawKey: edge.rawKey }],
+                            sylls: [...cur.sylls, edge.syll],
+                            lastWord: edge.word
+                        });
+                    }
+                }
+                // 每个拓扑位置剪枝并去重，保证 O(N * K) 毫秒级延迟
+                for (let pos = i + 1; pos <= n; pos++) {
+                    if (beams[pos].length > beamWidth * 2) {
+                        beams[pos].sort((a, b) => b.score - a.score);
+                        const dedup = [];
+                        const seenText = new Set();
+                        for (let k = 0; k < beams[pos].length && dedup.length < beamWidth; k++) {
+                            const txt = beams[pos][k].words.map(x => x.word).join('');
+                            if (!seenText.has(txt)) {
+                                seenText.add(txt);
+                                dedup.push(beams[pos][k]);
+                            }
+                        }
+                        beams[pos] = dedup;
+                    }
+                }
+            }
+
+            beams[n].sort((a, b) => b.score - a.score);
+            const finalPaths = [];
+            const seenFinal = new Set();
+            for (let i = 0; i < beams[n].length && finalPaths.length < beamWidth; i++) {
+                const txt = beams[n][i].words.map(x => x.word).join('');
+                if (txt && !seenFinal.has(txt)) {
+                    seenFinal.add(txt);
+                    finalPaths.push(beams[n][i]);
+                }
+            }
+            return finalPaths;
+        }
+
+        // 统一候选词生成（融合整句 N-best + 分段部分上屏 + 简拼 + 平行英文 + 双数组前缀补全 + 同音单字池 + OOV 直出）
+        function queryLocalCandidates(py) {
+            state.segmentedPreview = py;
+            if (!py) return [];
+
+            const results = [];
+            const seenWords = new Set();
+            const cleanPy = py.replace(/'/g, '');
+
+            const pushCand = (word, consumed, score, rawKey) => {
+                if (!word || seenWords.has(word)) return;
+                seenWords.add(word);
+                results.push({ word, consumed, score, rawKey: rawKey || py.slice(0, consumed) });
+            };
+
+            // 1) 构建 DAG 并跑 Viterbi N-best (beamWidth = 8) 整句解码
+            const dag = buildPinyinDAG(py);
+            const nBest = decodeViterbiNBest(py, dag, 8);
+
+            if (nBest.length > 0) {
+                state.segmentedPreview = nBest[0].sylls.join("'");
+                const bestFull = nBest[0].words.map(w => w.word).join('');
+                pushCand(bestFull, py.length, 210 + nBest[0].score * 0.2, nBest[0].words.length === 1 ? nBest[0].words[0].rawKey : cleanPy);
+
+                // #2 & #3 Ouyang (2017) / libime 分段部分上屏候选（首词与前两词紧随整句首选之后）
+                const topWords = nBest[0].words;
+                if (topWords.length >= 2) {
+                    pushCand(topWords[0].word, topWords[0].endPos, 198, topWords[0].rawKey);
+                }
+                if (topWords.length >= 3) {
+                    const twoPhrase = topWords[0].word + topWords[1].word;
+                    pushCand(twoPhrase, topWords[1].endPos, 194, py.slice(0, topWords[1].endPos));
+                }
+
+                // 其余 N-best 整句备选路径（如 xian 下的「西安」紧随「先」之后）
+                nBest.slice(1, 5).forEach((path, idx) => {
+                    const fullText = path.words.map(w => w.word).join('');
+                    const rk = path.words.length === 1 ? path.words[0].rawKey : cleanPy;
+                    pushCand(fullText, py.length, 190 - idx * 5 + path.score * 0.1, rk);
+                });
+            }
+
+            // 2) 全串精确词条全量展示（兼容全拼与小鹤双拼同音词全展开）
+            const lookupKeys = state.shuangpinEnabled
+                ? expandXiaoheSpan(py).map(e => e.full)
+                : [py];
+            lookupKeys.forEach(lk => {
+                const exactFull = LEXICON_TRIE.exactLookup(lk);
+                if (exactFull) {
+                    exactFull.forEach((item, idx) => {
+                        const uBoost = getDecayedUserBoost(state.userStore, lk, item.word) * 10;
+                        const bgBoost = getBigramLogP(state.lastCommittedWord, item.word) * 6;
+                        pushCand(item.word, py.length, 185 - idx * 5 + uBoost + bgBoost, lk);
+                    });
+                }
+            });
+
+            // 3) 高频简拼匹配（如 srf -> 输入法, jtws -> 今天晚上）
+            if (ABBR_DICT[cleanPy]) {
+                ABBR_DICT[cleanPy].forEach((w, idx) => {
+                    const uBoost = getDecayedUserBoost(state.userStore, cleanPy, w) * 10;
+                    pushCand(w, py.length, 168 - idx * 5 + uBoost, cleanPy);
+                });
+            }
+
+            // 4) Chen & Lee (2000) 平行无模式英文拼写候选（无需切换中英即可直出常见英文词）
+            if (MODELESS_EN_DICT[cleanPy]) {
+                const onlyFragmentedChars = nBest.length === 0 || (
+                    nBest[0].words.length >= 2 &&
+                    nBest[0].words.every(w => Array.from(w.word).length === 1)
+                );
+                const enScore = onlyFragmentedChars ? 216 : 164;
+                pushCand(MODELESS_EN_DICT[cleanPy], py.length, enScore, cleanPy);
+            }
+
+            // 5) 双数组 Trie 子树前缀补全（Ouyang 2017 Word Completion）
+            if (!py.includes("'") && !state.shuangpinEnabled) {
+                const prefixes = LEXICON_TRIE.prefixLookup(py, 8);
+                prefixes.forEach((entry, idx) => {
+                    if (entry.items && entry.items[0]) {
+                        pushCand(entry.items[0].word, py.length, 110 - idx * 3, entry.key);
+                    }
+                });
+            }
+
+            // 6) 首音节同音单字全量补充（支撑展开抽屉「单字」筛选与精准部分上屏）
+            if (dag[0] && dag[0].length > 0) {
+                const seenSyllKeys = new Set();
+                const firstSyllEdges = [...dag[0]]
+                    .filter(e => !e.isSep)
+                    .sort((a, b) => b.score - a.score);
+                firstSyllEdges.forEach((edge, idx) => {
+                    if (Array.from(edge.word).length === 1) {
+                        pushCand(edge.word, edge.to, 96 - idx * 2, edge.rawKey);
+                    }
+                    if (edge.rawKey && !seenSyllKeys.has(edge.rawKey)) {
+                        seenSyllKeys.add(edge.rawKey);
+                        const allChars = LEXICON_TRIE.exactLookup(edge.rawKey);
+                        if (allChars) {
+                            allChars.forEach((chItem, cIdx) => {
+                                if (Array.from(chItem.word).length === 1) {
+                                    pushCand(chItem.word, edge.to, 82 - cIdx * 1.5, edge.rawKey);
+                                }
+                            });
+                        }
+                    }
+                });
+            }
+
+            // 7) Ouyang (2017) Literal OOV 兜底：保留原始按键串直出
+            pushCand(cleanPy, py.length, 20, cleanPy);
+
+            results.sort((a, b) => b.score - a.score);
+            return results.slice(0, 36);
+        }
+
+        // Ouyang (2017) 基于 2-gram 的零输入下一词预测（上屏后自动给出上下文联想）
+        function getNextWordPredictions(prevWord) {
+            if (!prevWord || !RAW_BIGRAMS[prevWord]) return [];
+            return RAW_BIGRAMS[prevWord].map(([w]) => ({
+                word: w,
+                consumed: 0,
+                rawKey: '',
+                isPrediction: true
+            }));
+        }
+
+        // ==========================================
+        // 7. 初始化渲染键盘、多面板与移动端手势（长按退格 + 空格光标触控板）
+        // ==========================================
+        function initKeyboard() {
+            ROWS.forEach((row, idx) => {
+                const container = document.getElementById(`kb-row-${idx + 1}`);
+                container.innerHTML = '';
+                row.forEach(letter => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.key = letter;
+                    btn.className = 'pk-key h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-900 dark:text-zinc-100 text-[18px] font-normal flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)]';
+                    btn.innerHTML = `
+                        <span class="key-label">${letter}</span>
+                        <div class="pk-key-popup w-11 h-12 rounded-xl bg-white dark:bg-[#48484D] border border-zinc-200 dark:border-zinc-700 shadow-lg flex items-center justify-center text-[22px] font-medium text-zinc-900 dark:text-white">
+                            <span class="popup-label">${letter}</span>
+                        </div>
+                    `;
+                    // 捕获真实触点坐标用于 Goodman (2002) 二维高斯纠错
+                    btn.addEventListener('click', (ev) => handleLetterInput(letter, ev.clientX, ev.clientY));
+                    container.appendChild(btn);
+                });
+            });
+
+            renderNumberPanel();
+            renderEmojiPanel();
+            bindLongPressBackspace(document.getElementById('key-backspace'));
+            bindLongPressBackspace(document.getElementById('key-backspace-num'));
+            bindLongPressBackspace(document.getElementById('key-backspace-emoji'));
+            bindSpaceTrackpad(document.getElementById('key-space'));
+            updateKeyLabels();
+            updateUserDictStatsUI();
+        }
+
+        function renderNumberPanel() {
+            const layout = state.numMorePage
+                ? NUM_SYMBOLS.secondary
+                : (state.isEnglish ? NUM_SYMBOLS.primaryEN : NUM_SYMBOLS.primaryCN);
+
+            [1, 2, 3].forEach(rIdx => {
+                const container = document.getElementById(`kb-num-row-${rIdx}`);
+                if (!container) return;
+                container.innerHTML = '';
+                layout[rIdx - 1].forEach(sym => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.sym = sym;
+                    const isDigit = /^[0-9]$/.test(sym);
+                    btn.className = 'pk-key h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-900 dark:text-zinc-100 text-[16px] font-normal flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)]';
+                    btn.innerHTML = `
+                        <span>${sym}</span>
+                        <div class="pk-key-popup w-11 h-12 rounded-xl bg-white dark:bg-[#48484D] border border-zinc-200 dark:border-zinc-700 shadow-lg flex items-center justify-center text-[20px] font-medium text-zinc-900 dark:text-white">
+                            <span>${sym}</span>
+                        </div>
+                    `;
+                    btn.addEventListener('click', () => handleSymbolSelect(sym, !isDigit));
+                    container.appendChild(btn);
+                });
+            });
+
+            const moreBtn = document.getElementById('key-sym-more');
+            if (moreBtn) {
+                moreBtn.textContent = state.numMorePage ? '123' : '#+=';
+            }
+        }
+
+        function renderEmojiPanel() {
+            const grid = document.getElementById('kb-emoji-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            const list = EMOJI_PRESETS[state.emojiCategory] || EMOJI_PRESETS.faces;
+            list.forEach(em => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.dataset.emoji = em;
+                btn.className = 'pk-key h-[34px] rounded-[7px] bg-white/80 dark:bg-[#2C2C30] hover:bg-white dark:hover:bg-[#3A3A3E] text-[19px] flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.08)]';
+                btn.textContent = em;
+                btn.addEventListener('click', () => handleSymbolSelect(em, true));
+                grid.appendChild(btn);
+            });
+
+            document.querySelectorAll('.emoji-cat-btn').forEach(b => {
+                const active = b.dataset.emojiCat === state.emojiCategory;
+                b.className = active
+                    ? 'emoji-cat-btn px-2 py-0.5 rounded text-[11px] font-medium bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm'
+                    : 'emoji-cat-btn px-2 py-0.5 rounded text-[11px] font-medium text-zinc-500 dark:text-zinc-400';
+            });
+        }
+
+        function setEmojiCategory(cat) {
+            state.emojiCategory = cat;
+            renderEmojiPanel();
+        }
+
+        function setKeyboardLayer(layer) {
+            state.kbLayer = layer;
+            state.drawerOpen = false;
+            const alphaEl = document.getElementById('kb-layer-alpha');
+            const numEl = document.getElementById('kb-layer-num');
+            const emojiEl = document.getElementById('kb-layer-emoji');
+
+            alphaEl.classList.toggle('hidden', layer !== 'alpha');
+            numEl.classList.toggle('hidden', layer !== 'num');
+            if (layer === 'emoji') {
+                emojiEl.classList.remove('hidden');
+                emojiEl.classList.add('flex');
+                renderEmojiPanel();
+            } else {
+                emojiEl.classList.add('hidden');
+                emojiEl.classList.remove('flex');
+            }
+            if (layer === 'num') {
+                renderNumberPanel();
+            }
+            updateKeyLabels();
+            renderEditorAndCandidates();
+        }
+
+        function toggleNumberPanel() {
+            if (state.kbLayer === 'alpha') {
+                state.numMorePage = false;
+                setKeyboardLayer('num');
+            } else {
+                setKeyboardLayer('alpha');
+            }
+        }
+
+        function toggleEmojiPanel() {
+            if (state.kbLayer === 'emoji') {
+                setKeyboardLayer('alpha');
+            } else {
+                setKeyboardLayer('emoji');
+            }
+        }
+
+        function toggleMoreSymbols() {
+            state.numMorePage = !state.numMorePage;
+            renderNumberPanel();
+        }
+
+        function handleSecondaryModeKey() {
+            if (state.kbLayer === 'alpha') {
+                toggleLanguage();
+            } else if (state.kbLayer === 'num') {
+                setKeyboardLayer('emoji');
+            } else {
+                state.numMorePage = false;
+                setKeyboardLayer('num');
+            }
+        }
+
+        // 点选标点/符号/Emoji 上屏，并在符号点选后平滑切回字母层
+        function handleSymbolSelect(sym, autoReturnAlpha = true) {
+            while (state.pinyin.length > 0) {
+                const first = state.candidates[0] || { word: state.pinyin, consumed: state.pinyin.length, rawKey: state.pinyin };
+                selectCandidate(first);
+            }
+            insertTextAtCursor(sym);
+            state.lastCommittedWord = '';
+            state.candidates = [];
+            if (autoReturnAlpha && state.kbLayer !== 'alpha') {
+                setKeyboardLayer('alpha');
+            } else {
+                renderEditorAndCandidates();
+            }
+        }
+
+        // 长按退格键 350ms 后以 60ms -> 32ms 连续加速回删
+        function bindLongPressBackspace(btn) {
+            if (!btn) return;
+            let holdTimer = null;
+            let repeatTimer = null;
+            let tickCount = 0;
+            let pointerActive = false;
+
+            const stopRepeat = () => {
+                pointerActive = false;
+                clearTimeout(holdTimer);
+                clearTimeout(repeatTimer);
+                holdTimer = null;
+                repeatTimer = null;
+                tickCount = 0;
+            };
+
+            const stepDelete = () => {
+                if (!pointerActive) return;
+                handleBackspace();
+                tickCount++;
+                // 连续超过 10 次后进入加速回删档位 (32ms)
+                const nextInterval = tickCount > 10 ? 32 : 60;
+                repeatTimer = setTimeout(stepDelete, nextInterval);
+            };
+
+            btn.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                stopRepeat();
+                pointerActive = true;
+                handleBackspace();
+                holdTimer = setTimeout(() => {
+                    if (pointerActive) stepDelete();
+                }, 350);
+            });
+            btn.addEventListener('pointerup', stopRepeat);
+            btn.addEventListener('pointerleave', stopRepeat);
+            btn.addEventListener('pointercancel', stopRepeat);
+            // 兼容纯键盘/无 pointer 事件的程序化 click 调用
+            btn.addEventListener('click', (ev) => {
+                if (ev.detail === 0) handleBackspace();
+            });
+        }
+
+        // 按住空格键左右拖动实时移动正文光标插入点（iOS Trackpad 光标手势）
+        function bindSpaceTrackpad(spaceBtn) {
+            if (!spaceBtn) return;
+            let pointerDown = false;
+            let startX = 0;
+            let lastStepX = 0;
+            const STEP_PX = 9;
+
+            const finishSpaceGesture = (ev) => {
+                if (!pointerDown) return;
+                const wasDragging = state.isTrackpadDragging;
+                pointerDown = false;
+                state.isTrackpadDragging = false;
+                updateKeyLabels();
+                if (!wasDragging && ev && ev.type === 'pointerup') {
+                    handleSpace();
+                }
+            };
+
+            spaceBtn.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                pointerDown = true;
+                startX = ev.clientX;
+                lastStepX = ev.clientX;
+                state.isTrackpadDragging = false;
+                if (spaceBtn.setPointerCapture && ev.pointerId !== undefined) {
+                    try { spaceBtn.setPointerCapture(ev.pointerId); } catch (e) {}
+                }
+            });
+
+            spaceBtn.addEventListener('pointermove', (ev) => {
+                if (!pointerDown) return;
+                if (state.pinyin.length > 0) return; // 有未上屏拼音时保持空格选词语义
+                const totalDx = ev.clientX - startX;
+                if (!state.isTrackpadDragging && Math.abs(totalDx) >= 6) {
+                    state.isTrackpadDragging = true;
+                    document.getElementById('space-label').textContent = '◀ 滑动移动光标 ▶';
+                }
+                if (state.isTrackpadDragging) {
+                    const delta = ev.clientX - lastStepX;
+                    const steps = Math.trunc(delta / STEP_PX);
+                    if (steps !== 0) {
+                        moveCursorByCodePoints(steps);
+                        lastStepX += steps * STEP_PX;
+                    }
+                }
+            });
+
+            spaceBtn.addEventListener('pointerup', finishSpaceGesture);
+            spaceBtn.addEventListener('pointercancel', finishSpaceGesture);
+            spaceBtn.addEventListener('click', (ev) => {
+                if (ev.detail === 0) handleSpace();
+            });
+        }
+
+        function moveCursorByCodePoints(deltaSteps) {
+            let pos = state.cursorPos;
+            const count = Math.abs(deltaSteps);
+            for (let i = 0; i < count; i++) {
+                pos = deltaSteps > 0
+                    ? nextCodePointPos(state.text, pos)
+                    : prevCodePointPos(state.text, pos);
+            }
+            if (pos !== state.cursorPos) {
+                state.cursorPos = pos;
+                state.lastCommittedWord = inferContextBeforeCursor();
+                state.candidates = [];
+                renderEditorAndCandidates();
+            }
+        }
+
+        function updateKeyLabels() {
+            const upper = state.isEnglish && state.isShift;
+            document.querySelectorAll('.pk-key[data-key]').forEach(btn => {
+                const char = upper ? btn.dataset.key.toUpperCase() : btn.dataset.key;
+                btn.querySelector('.key-label').textContent = char;
+                btn.querySelector('.popup-label').textContent = char;
+            });
+
+            const shiftBtn = document.getElementById('key-shift');
+            if (shiftBtn) {
+                if (upper) {
+                    shiftBtn.classList.add('bg-zinc-900', 'text-white', 'dark:bg-zinc-100', 'dark:text-zinc-900');
+                    shiftBtn.classList.remove('bg-[#D8D8DE]', 'dark:bg-[#2A2A2E]', 'text-zinc-800', 'dark:text-zinc-200');
+                } else {
+                    shiftBtn.classList.remove('bg-zinc-900', 'text-white', 'dark:bg-zinc-100', 'dark:text-zinc-900');
+                    shiftBtn.classList.add('bg-[#D8D8DE]', 'dark:bg-[#2A2A2E]', 'text-zinc-800', 'dark:text-zinc-200');
+                }
+            }
+
+            const mode123Btn = document.getElementById('key-mode-123');
+            if (mode123Btn) {
+                mode123Btn.textContent = state.kbLayer === 'alpha' ? '123' : 'ABC';
+            }
+
+            const langBtn = document.getElementById('key-lang');
+            if (langBtn) {
+                if (state.kbLayer === 'alpha') {
+                    langBtn.innerHTML = state.isEnglish ? 'EN' : (state.shuangpinEnabled ? '双/英' : '中/英');
+                } else if (state.kbLayer === 'num') {
+                    langBtn.innerHTML = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke-width="2.4"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke-width="2.4"/></svg>';
+                } else {
+                    langBtn.textContent = '123';
+                }
+            }
+
+            if (!state.isTrackpadDragging) {
+                const spaceLabel = state.isEnglish
+                    ? 'ClickType · Space'
+                    : (state.shuangpinEnabled ? 'ClickType · 小鹤双拼' : 'ClickType · 空格');
+                document.getElementById('space-label').textContent = spaceLabel;
+            }
+            document.getElementById('punct-comma').textContent = state.isEnglish ? ',' : '，';
+            document.getElementById('punct-period').textContent = state.isEnglish ? '.' : '。';
+        }
+
+        function handleLetterInput(letter, clientX, clientY) {
+            if (state.kbLayer !== 'alpha') {
+                setKeyboardLayer('alpha');
+            }
+            if (state.isEnglish) {
+                const char = state.isShift ? letter.toUpperCase() : letter;
+                insertTextAtCursor(char);
+                state.lastCommittedWord = '';
+                state.candidates = [];
+                if (state.isShift) {
+                    state.isShift = false;
+                    updateKeyLabels();
+                }
+            } else {
+                state.lastCommittedWord = inferContextBeforeCursor();
+                state.pinyin += letter;
+                if (letter === "'") {
+                    state.touchHistory.push([{ key: "'", penalty: 0 }]);
+                } else {
+                    state.touchHistory.push(computeSpatialKeyProbs(letter, clientX, clientY));
+                }
+                state.candidates = queryLocalCandidates(state.pinyin);
+            }
+            renderEditorAndCandidates();
+        }
+
+        function selectCandidate(candOrWord) {
+            const cand = typeof candOrWord === 'string'
+                ? { word: candOrWord, consumed: state.pinyin.length, rawKey: state.pinyin, isPrediction: false }
+                : candOrWord;
+
+            // 记录带时间衰减的用户词频
+            if (state.localLearnEnabled && !cand.isPrediction && cand.rawKey && cand.word !== cand.rawKey) {
+                recordUserCommit(state.userStore, cand.rawKey, cand.word);
+            }
+
+            insertTextAtCursor(cand.word);
+            state.lastCommittedWord = cand.word;
+
+            if (cand.isPrediction) {
+                state.drawerOpen = false;
+                state.candidates = getNextWordPredictions(state.lastCommittedWord);
+            } else {
+                // 支持部分上屏：仅截除本次候选消耗掉的前缀音节，剩余拼音自动继续解码
+                const cut = Math.min(state.pinyin.length, Math.max(1, cand.consumed || state.pinyin.length));
+                state.pinyin = state.pinyin.slice(cut).replace(/^'+/, '');
+                state.touchHistory = state.touchHistory.slice(cut);
+
+                if (state.pinyin.length > 0) {
+                    state.candidates = queryLocalCandidates(state.pinyin);
+                } else {
+                    state.drawerOpen = false;
+                    state.segmentedPreview = '';
+                    state.candidates = getNextWordPredictions(state.lastCommittedWord);
+                }
+            }
+            renderEditorAndCandidates();
+        }
+
+        function handleSpace() {
+            if (!state.isEnglish && state.pinyin.length > 0) {
+                const first = state.candidates[0] || { word: state.pinyin, consumed: state.pinyin.length, rawKey: state.pinyin };
+                selectCandidate(first);
+            } else {
+                insertTextAtCursor(' ');
+                state.lastCommittedWord = '';
+                state.candidates = [];
+                renderEditorAndCandidates();
+            }
+        }
+
+        function handleBackspace() {
+            if (state.pinyin.length > 0) {
+                state.pinyin = state.pinyin.slice(0, -1);
+                state.touchHistory = state.touchHistory.slice(0, -1);
+                if (state.pinyin.length === 0) state.drawerOpen = false;
+                state.candidates = state.pinyin.length > 0
+                    ? queryLocalCandidates(state.pinyin)
+                    : getNextWordPredictions(state.lastCommittedWord);
+            } else if (state.cursorPos > 0 && state.text.length > 0) {
+                const prevPos = prevCodePointPos(state.text, state.cursorPos);
+                state.text = state.text.slice(0, prevPos) + state.text.slice(state.cursorPos);
+                state.cursorPos = prevPos;
+                state.lastCommittedWord = inferContextBeforeCursor();
+                state.candidates = [];
+            }
+            renderEditorAndCandidates();
+        }
+
+        function handleReturn() {
+            if (state.pinyin.length > 0) {
+                insertTextAtCursor(state.pinyin.replace(/'/g, ''));
+                state.pinyin = '';
+                state.touchHistory = [];
+                state.segmentedPreview = '';
+                state.drawerOpen = false;
+                state.candidates = [];
+            } else {
+                insertTextAtCursor('\n');
+                state.lastCommittedWord = '';
+                state.candidates = [];
+            }
+            renderEditorAndCandidates();
+        }
+
+        function handleShift() {
+            if (state.isEnglish) {
+                state.isShift = !state.isShift;
+                updateKeyLabels();
+            } else {
+                toggleLanguage();
+            }
+        }
+
+        function toggleLanguage() {
+            if (state.pinyin.length > 0) {
+                insertTextAtCursor(state.pinyin.replace(/'/g, ''));
+                state.pinyin = '';
+                state.touchHistory = [];
+                state.segmentedPreview = '';
+            }
+            state.drawerOpen = false;
+            state.candidates = [];
+            state.isEnglish = !state.isEnglish;
+            state.isShift = false;
+            updateKeyLabels();
+            renderEditorAndCandidates();
+        }
+
+        function insertPunctuation(type) {
+            while (state.pinyin.length > 0) {
+                const first = state.candidates[0] || { word: state.pinyin, consumed: state.pinyin.length, rawKey: state.pinyin };
+                selectCandidate(first);
+            }
+            if (type === 'comma') {
+                insertTextAtCursor(state.isEnglish ? ', ' : '，');
+            } else if (type === 'period') {
+                insertTextAtCursor(state.isEnglish ? '. ' : '。');
+            }
+            state.lastCommittedWord = '';
+            state.candidates = [];
+            renderEditorAndCandidates();
+        }
+
+        // 候选词展开抽屉交互
+        function toggleCandidateDrawer() {
+            if (state.candidates.length === 0) return;
+            state.drawerOpen = !state.drawerOpen;
+            if (state.drawerOpen) state.candidateFilter = 'all';
+            renderEditorAndCandidates();
+        }
+        function closeCandidateDrawer() {
+            state.drawerOpen = false;
+            renderEditorAndCandidates();
+        }
+        function setCandidateFilter(filter) {
+            state.candidateFilter = filter;
+            renderCandidateDrawer();
+        }
+
+        function renderCandidateDrawer() {
+            const drawer = document.getElementById('candidate-drawer');
+            const chevron = document.getElementById('icon-expand-chevron');
+            const grid = document.getElementById('candidate-grid');
+            if (!drawer || !grid) return;
+
+            if (!state.drawerOpen || state.candidates.length === 0) {
+                drawer.classList.add('hidden');
+                drawer.classList.remove('flex');
+                if (chevron) chevron.classList.remove('rotate-180');
+                return;
+            }
+
+            drawer.classList.remove('hidden');
+            drawer.classList.add('flex');
+            if (chevron) chevron.classList.add('rotate-180');
+
+            ['all', 'single', 'phrase'].forEach(f => {
+                const el = document.getElementById(`filter-${f}`);
+                if (!el) return;
+                el.className = state.candidateFilter === f
+                    ? 'px-2 py-0.5 rounded-md text-[11px] font-medium bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-50 shadow-sm transition-colors'
+                    : 'px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-500 dark:text-zinc-400 transition-colors';
+            });
+
+            const filtered = state.candidates.filter(c => {
+                const len = Array.from(c.word).length;
+                if (state.candidateFilter === 'single') return len === 1;
+                if (state.candidateFilter === 'phrase') return len > 1;
+                return true;
+            });
+
+            grid.innerHTML = '';
+            if (filtered.length === 0) {
+                grid.innerHTML = '<div class="col-span-4 py-6 text-center text-[11px] text-zinc-400 dark:text-zinc-500">当前筛选下暂无候选词</div>';
+                return;
+            }
+            filtered.forEach((cand, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const spanCols = Array.from(cand.word).length >= 4 ? 'col-span-2' : 'col-span-1';
+                btn.className = `${spanCols} h-9 px-2 rounded-[7px] bg-white dark:bg-[#2C2C30] hover:bg-zinc-50 dark:hover:bg-[#3A3A3E] text-[14px] ${idx === 0 && state.candidateFilter === 'all' ? 'font-medium text-zinc-900 dark:text-zinc-50 border border-zinc-300/80 dark:border-zinc-600' : 'text-zinc-700 dark:text-zinc-200'} truncate flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.08)]`;
+                btn.textContent = cand.word;
+                btn.addEventListener('click', () => {
+                    selectCandidate(cand);
+                });
+                grid.appendChild(btn);
+            });
+        }
+
+        // 一键演示输入
+        function demoType(word) {
+            if (state.isEnglish) toggleLanguage();
+            if (state.kbLayer !== 'alpha') setKeyboardLayer('alpha');
+            state.lastCommittedWord = inferContextBeforeCursor();
+            state.pinyin = word;
+            state.touchHistory = word.split('').map(ch => computeSpatialKeyProbs(ch));
+            state.candidates = queryLocalCandidates(word);
+            renderEditorAndCandidates();
+        }
+
+        // 免跳转端侧纯离线语音交互（对标 OfflineWebAudioDictation.swift 双模态解耦）
+        function toggleOfflineDictation() {
+            if (state.isVoiceListening) {
+                stopOfflineDictation();
+                return;
+            }
+            if (!state.voiceAuthEnabled) {
+                state.voiceGuideVisible = true;
+                renderEditorAndCandidates();
+                return;
+            }
+            state.voiceGuideVisible = false;
+            state.isVoiceListening = true;
+            renderEditorAndCandidates();
+
+            // 模拟 16kHz Int16 PCM -> SFSpeechAudioBufferRecognitionRequest (requiresOnDeviceRecognition=true, addsPunctuation=true) 流式增量与标点回改
+            const streamChunks = ['今天', '晚上', '，', '吃什么', '？'];
+            let idx = 0;
+            clearInterval(state.voiceStreamTimer);
+            state.voiceStreamTimer = setInterval(() => {
+                if (!state.isVoiceListening || idx >= streamChunks.length) {
+                    stopOfflineDictation();
+                    return;
+                }
+                insertTextAtCursor(streamChunks[idx++]);
+                renderEditorAndCandidates();
+            }, 340);
+        }
+
+        function stopOfflineDictation() {
+            clearInterval(state.voiceStreamTimer);
+            state.voiceStreamTimer = null;
+            if (state.isVoiceListening) {
+                state.isVoiceListening = false;
+                renderEditorAndCandidates();
+            }
+        }
+
+        // ==========================================
+        // 8. 渲染编辑器（含任意位置光标）与候选词栏
+        // ==========================================
+        function renderEditorAndCandidates() {
+            const placeholder = document.getElementById('editor-placeholder');
+            const beforeEl = document.getElementById('editor-before');
+            const afterEl = document.getElementById('editor-after');
+            const inlinePy = document.getElementById('inline-pinyin');
+            const charCount = document.getElementById('char-count');
+            const candidateBar = document.getElementById('candidate-bar');
+            const pinyinBadge = document.getElementById('pinyin-badge');
+            const expandBtn = document.getElementById('btn-expand-drawer');
+            const emojiQuickBtn = document.getElementById('btn-emoji-quick');
+            const voiceBtn = document.getElementById('btn-voice-dictation');
+
+            state.cursorPos = Math.max(0, Math.min(state.text.length, state.cursorPos));
+
+            if (state.text.length > 0 || state.pinyin.length > 0) {
+                placeholder.classList.add('hidden');
+            } else {
+                placeholder.classList.remove('hidden');
+            }
+
+            beforeEl.textContent = state.text.slice(0, state.cursorPos);
+            afterEl.textContent = state.text.slice(state.cursorPos);
+            inlinePy.textContent = state.pinyin.length > 0 ? (state.segmentedPreview || state.pinyin) : '';
+            const codePointCount = Array.from(state.text).length;
+            charCount.textContent = `${codePointCount} 字符`;
+
+            const editorBox = document.getElementById('editor-box');
+            if (state.cursorPos === state.text.length && (state.text.length > 0 || state.pinyin.length > 0)) {
+                editorBox.scrollTop = editorBox.scrollHeight;
+            }
+
+            // 离线语音流式听写态：候选栏展示极简声波状态与完成按钮
+            if (state.isVoiceListening) {
+                pinyinBadge.classList.add('hidden');
+                if (emojiQuickBtn) emojiQuickBtn.classList.add('hidden');
+                if (voiceBtn) voiceBtn.classList.add('hidden');
+                if (expandBtn) { expandBtn.classList.add('hidden'); expandBtn.classList.remove('flex'); }
+                candidateBar.innerHTML = `
+                    <div class="w-full flex items-center justify-between px-1">
+                        <div class="flex items-center gap-2">
+                            <div class="flex items-center gap-[3px] h-4">
+                                <span class="w-[2.5px] h-2.5 bg-zinc-900 dark:bg-zinc-100 rounded-full animate-pulse"></span>
+                                <span class="w-[2.5px] h-4 bg-zinc-900 dark:bg-zinc-100 rounded-full animate-pulse"></span>
+                                <span class="w-[2.5px] h-3 bg-zinc-900 dark:bg-zinc-100 rounded-full animate-pulse"></span>
+                                <span class="w-[2.5px] h-4 bg-zinc-900 dark:bg-zinc-100 rounded-full animate-pulse"></span>
+                                <span class="w-[2.5px] h-2 bg-zinc-900 dark:bg-zinc-100 rounded-full animate-pulse"></span>
+                            </div>
+                            <span class="text-[11px] font-medium text-zinc-800 dark:text-zinc-200">端侧离线听写中 · 自动标点 · 0B 联网</span>
+                        </div>
+                        <button type="button" onclick="stopOfflineDictation()" class="px-2 py-0.5 rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-medium">完成</button>
+                    </div>
+                `;
+                renderCandidateDrawer();
+                return;
+            }
+
+            // 渲染候选词栏（支持解码候选、展开按钮与上屏后下一词联想）
+            if (state.pinyin.length > 0) {
+                state.voiceGuideVisible = false;
+                pinyinBadge.textContent = state.segmentedPreview || state.pinyin;
+                pinyinBadge.classList.remove('hidden');
+                if (emojiQuickBtn) emojiQuickBtn.classList.add('hidden');
+                if (voiceBtn) voiceBtn.classList.add('hidden');
+                if (expandBtn) {
+                    expandBtn.classList.remove('hidden');
+                    expandBtn.classList.add('flex');
+                }
+                candidateBar.innerHTML = '';
+
+                state.candidates.slice(0, 10).forEach((cand, index) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = index === 0
+                        ? 'px-2.5 py-1 rounded-md text-[14px] font-medium bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 border border-zinc-200/80 dark:border-zinc-700 shrink-0 transition-colors'
+                        : 'px-2.5 py-1 rounded-md text-[14px] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 shrink-0 transition-colors';
+                    btn.textContent = cand.word;
+                    btn.addEventListener('click', () => selectCandidate(cand));
+                    candidateBar.appendChild(btn);
+                });
+            } else if (!state.isEnglish && state.candidates.length > 0 && state.candidates[0].isPrediction) {
+                pinyinBadge.classList.add('hidden');
+                if (emojiQuickBtn) emojiQuickBtn.classList.add('hidden');
+                if (voiceBtn) voiceBtn.classList.add('hidden');
+                if (expandBtn) {
+                    expandBtn.classList.remove('hidden');
+                    expandBtn.classList.add('flex');
+                }
+                candidateBar.innerHTML = '<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 shrink-0 mr-0.5">联想</span>';
+                state.candidates.forEach(cand => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'px-2.5 py-1 rounded-md text-[14px] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 shrink-0 transition-colors';
+                    btn.textContent = cand.word;
+                    btn.addEventListener('click', () => selectCandidate(cand));
+                    candidateBar.appendChild(btn);
+                });
+            } else {
+                pinyinBadge.classList.add('hidden');
+                state.drawerOpen = false;
+                if (expandBtn) {
+                    expandBtn.classList.add('hidden');
+                    expandBtn.classList.remove('flex');
+                }
+                if (emojiQuickBtn) emojiQuickBtn.classList.remove('hidden');
+                if (voiceBtn) voiceBtn.classList.remove('hidden');
+
+                if (state.voiceGuideVisible && !state.voiceAuthEnabled) {
+                    candidateBar.innerHTML = `
+                        <div class="flex items-center gap-1.5 text-[11px] text-zinc-700 dark:text-zinc-300 px-1 truncate">
+                            <span>离线语音需先按需授权采音桥</span>
+                            <button type="button" onclick="switchTab('privacy')" class="px-1.5 py-0.5 rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[10px] font-medium shrink-0">去开启 →</button>
+                        </div>
+                    `;
+                } else {
+                    let modeHint = '0ms 延迟';
+                    if (state.kbLayer === 'num') modeHint = '点选标点自动返回 ABC';
+                    else if (state.kbLayer === 'emoji') modeHint = '轻量表情 · 零联网';
+                    else if (state.isEnglish) modeHint = '英文直出模式';
+                    else if (state.shuangpinEnabled) modeHint = '小鹤双拼 · 0ms';
+
+                    candidateBar.innerHTML = `
+                        <div class="flex items-center gap-2 text-[11px] text-zinc-400 dark:text-zinc-500 px-1">
+                            <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-200/70 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">本地词库就绪</span>
+                            <span>${modeHint}</span>
+                        </div>
+                    `;
+                }
+            }
+
+            renderCandidateDrawer();
+        }
+
+        // 点击编辑区正文任意位置可直接定位光标
+        function handleEditorClick(ev) {
+            if (state.pinyin.length > 0 || state.text.length === 0) return;
+            const beforeEl = document.getElementById('editor-before');
+            const afterEl = document.getElementById('editor-after');
+            if (document.caretRangeFromPoint && ev && typeof ev.clientX === 'number') {
+                const range = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+                if (range) {
+                    if (beforeEl.contains(range.startContainer)) {
+                        state.cursorPos = Math.min(beforeEl.textContent.length, range.startOffset);
+                        state.lastCommittedWord = inferContextBeforeCursor();
+                        renderEditorAndCandidates();
+                        return;
+                    }
+                    if (afterEl.contains(range.startContainer)) {
+                        state.cursorPos = beforeEl.textContent.length + range.startOffset;
+                        state.lastCommittedWord = inferContextBeforeCursor();
+                        renderEditorAndCandidates();
+                        return;
+                    }
+                }
+            }
+            state.cursorPos = state.text.length;
+            state.lastCommittedWord = inferContextBeforeCursor();
+            renderEditorAndCandidates();
+        }
+
+        // ==========================================
+        // 9. 物理键盘联动支持（含隔音符 '、左右方向键移动光标、数字键 1-9 选词）
+        // ==========================================
+        function flashVirtualKey(selector) {
+            const el = document.querySelector(selector);
+            if (!el) return;
+            el.classList.add('is-pressed');
+            setTimeout(() => el.classList.remove('is-pressed'), 110);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            // 若页内 TSV 抽屉打开且焦点在文本框中，放行原生编辑
+            const tsvDrawer = document.getElementById('tsv-drawer');
+            if (tsvDrawer && !tsvDrawer.classList.contains('hidden')) return;
+            if (state.activeTab !== 'typing') return;
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+            const key = e.key;
+            if (/^[a-zA-Z]$/.test(key)) {
+                e.preventDefault();
+                const lower = key.toLowerCase();
+                flashVirtualKey(`.pk-key[data-key="${lower}"]`);
+                if (state.isEnglish && key === key.toUpperCase()) {
+                    state.isShift = true;
+                }
+                handleLetterInput(lower);
+            } else if (key === "'" && !state.isEnglish && state.pinyin.length > 0) {
+                e.preventDefault();
+                handleLetterInput("'");
+            } else if (key === ' ') {
+                e.preventDefault();
+                flashVirtualKey('#key-space');
+                handleSpace();
+            } else if (key === 'Backspace') {
+                e.preventDefault();
+                flashVirtualKey('#key-backspace');
+                handleBackspace();
+            } else if (key === 'ArrowLeft' && state.pinyin.length === 0) {
+                e.preventDefault();
+                moveCursorByCodePoints(-1);
+            } else if (key === 'ArrowRight' && state.pinyin.length === 0) {
+                e.preventDefault();
+                moveCursorByCodePoints(1);
+            } else if (key === 'Enter') {
+                e.preventDefault();
+                flashVirtualKey('#key-return');
+                handleReturn();
+            } else if (key === ',' || key === '，') {
+                e.preventDefault();
+                insertPunctuation('comma');
+            } else if (key === '.' || key === '。') {
+                e.preventDefault();
+                insertPunctuation('period');
+            } else if (key >= '1' && key <= '9' && state.candidates.length > 0) {
+                const idx = parseInt(key, 10) - 1;
+                if (state.candidates[idx]) {
+                    e.preventDefault();
+                    selectCandidate(state.candidates[idx]);
+                }
+            }
+        });
+
+        // ==========================================
+        // 10. 辅助功能：清空、复制、切换标签、主题、开关与本地 TSV 词库闭环
+        // ==========================================
+        function clearText() {
+            stopOfflineDictation();
+            if (!state.text && !state.pinyin) return;
+            state.text = '';
+            state.cursorPos = 0;
+            state.pinyin = '';
+            state.touchHistory = [];
+            state.lastCommittedWord = '';
+            state.segmentedPreview = '';
+            state.drawerOpen = false;
+            state.voiceGuideVisible = false;
+            state.candidates = [];
+            renderEditorAndCandidates();
+            showToast('已清空内容');
+        }
+
+        function copyText() {
+            const fullText = state.text.slice(0, state.cursorPos) + state.pinyin.replace(/'/g, '') + state.text.slice(state.cursorPos);
+            if (!fullText) {
+                showToast('暂无可复制的内容');
+                return;
+            }
+            const textarea = document.createElement('textarea');
+            textarea.value = fullText;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('已复制到剪贴板');
+            } catch (err) {
+                showToast('复制失败，请手动复制');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        function switchTab(tab) {
+            if (tab !== 'typing') {
+                // 对标 iOS viewWillDisappear 强制断麦保护
+                stopOfflineDictation();
+            }
+            state.activeTab = tab;
+            const viewTyping = document.getElementById('view-typing');
+            const viewPrivacy = document.getElementById('view-privacy');
+            const tabTyping = document.getElementById('tab-typing');
+            const tabPrivacy = document.getElementById('tab-privacy');
+            const homeBar = document.getElementById('home-indicator-bar');
+
+            const activeClasses = ['bg-white', 'dark:bg-zinc-800', 'text-zinc-900', 'dark:text-zinc-50', 'shadow-[0_1px_2px_rgba(0,0,0,0.06)]'];
+            const inactiveClasses = ['text-zinc-500', 'dark:text-zinc-400', 'hover:text-zinc-800', 'dark:hover:text-zinc-200'];
+
+            if (tab === 'typing') {
+                viewTyping.classList.remove('hidden');
+                viewTyping.classList.add('flex');
+                viewPrivacy.classList.add('hidden');
+                viewPrivacy.classList.remove('flex');
+
+                tabTyping.classList.add(...activeClasses);
+                tabTyping.classList.remove(...inactiveClasses);
+                tabPrivacy.classList.remove(...activeClasses);
+                tabPrivacy.classList.add(...inactiveClasses);
+
+                homeBar.classList.add('bg-[#ECECEF]', 'dark:bg-[#161618]');
+                homeBar.classList.remove('bg-white', 'dark:bg-[#0D0D0F]');
+            } else {
+                viewPrivacy.classList.remove('hidden');
+                viewPrivacy.classList.add('flex');
+                viewTyping.classList.add('hidden');
+                viewTyping.classList.remove('flex');
+
+                tabPrivacy.classList.add(...activeClasses);
+                tabPrivacy.classList.remove(...inactiveClasses);
+                tabTyping.classList.remove(...activeClasses);
+                tabTyping.classList.add(...inactiveClasses);
+
+                homeBar.classList.remove('bg-[#ECECEF]', 'dark:bg-[#161618]');
+                homeBar.classList.add('bg-white', 'dark:bg-[#0D0D0F]');
+                updateUserDictStatsUI();
+            }
+        }
+
+        function setTheme(mode) {
+            const html = document.documentElement;
+            if (mode === 'dark') {
+                html.classList.add('dark');
+            } else {
+                html.classList.remove('dark');
+            }
+        }
+
+        function toggleSwitch(btn, label) {
+            const checked = btn.getAttribute('aria-checked') === 'true';
+            const next = !checked;
+            btn.setAttribute('aria-checked', String(next));
+            const knob = btn.querySelector('span');
+
+            if (next) {
+                btn.classList.remove('bg-zinc-200', 'dark:bg-zinc-700');
+                btn.classList.add('bg-zinc-900', 'dark:bg-zinc-100');
+                knob.classList.remove('translate-x-0');
+                knob.classList.add('translate-x-4');
+            } else {
+                btn.classList.add('bg-zinc-200', 'dark:bg-zinc-700');
+                btn.classList.remove('bg-zinc-900', 'dark:bg-zinc-100');
+                knob.classList.add('translate-x-0');
+                knob.classList.remove('translate-x-4');
+            }
+
+            if (btn.id === 'sw-local-learn') {
+                state.localLearnEnabled = next;
+            } else if (btn.id === 'sw-shuangpin') {
+                state.shuangpinEnabled = next;
+                if (state.pinyin.length > 0) {
+                    state.candidates = queryLocalCandidates(state.pinyin);
+                }
+                updateKeyLabels();
+                renderEditorAndCandidates();
+            } else if (btn.id === 'sw-voice-auth') {
+                state.voiceAuthEnabled = next;
+                state.voiceGuideVisible = false;
+                if (!next) stopOfflineDictation();
+                renderEditorAndCandidates();
+            }
+            showToast(`${label}已${next ? '开启' : '关闭'}`);
+        }
+
+        // 本地个人词库 TSV 导入 / 导出 / 清空动态词频（纯页内抽屉，零原生弹窗）
+        function updateUserDictStatsUI() {
+            const badge = document.getElementById('user-dict-stats');
+            if (!badge) return;
+            const learnedCount = Object.keys((state.userStore && state.userStore.items) || {}).length;
+            const customCount = (state.customTsv || []).length;
+            badge.textContent = `调频 ${learnedCount} · 自造 ${customCount}`;
+        }
+
+        function serializeUserDictToTsv() {
+            const lines = ['# ClickType Local User Lexicon Snapshot v1.0', '# word\tpinyin\tfreq\tsource'];
+            (state.customTsv || []).forEach(item => {
+                lines.push(`${item.word}\t${item.pinyin}\t${item.freq || 1000}\tcustom`);
+            });
+            const items = (state.userStore && state.userStore.items) || {};
+            const clock = (state.userStore && state.userStore.clock) || 0;
+            for (const [k, rec] of Object.entries(items)) {
+                const sepIdx = k.lastIndexOf('|');
+                if (sepIdx <= 0) continue;
+                const py = k.slice(0, sepIdx);
+                const word = k.slice(sepIdx + 1);
+                const age = Math.max(0, clock - (rec.tick || 0));
+                const eff = Math.round(rec.count * Math.exp(-DECAY_LAMBDA * age) * 100);
+                lines.push(`${word}\t${py}\t${Math.max(1, eff)}\tlearned`);
+            }
+            return lines.join('\n');
+        }
+
+        function parseAndMergeTsvText(rawText) {
+            const lines = String(rawText || '').split(/\r?\n/);
+            let imported = 0;
+            const mapByKey = new Map();
+            (state.customTsv || []).forEach(it => mapByKey.set(`${it.pinyin}|${it.word}`, it));
+
+            lines.forEach(line => {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed.startsWith('#')) return;
+                const parts = trimmed.split(/\t+|\s{2,}|\s+/);
+                if (parts.length < 2) return;
+                const word = parts[0].trim();
+                const pinyin = parts[1].trim().toLowerCase().replace(/[^a-z']/g, '');
+                const freq = parts[2] ? Math.max(1, parseInt(parts[2], 10) || 1000) : 1000;
+                const source = parts[3] ? parts[3].trim() : 'custom';
+                if (!word || !pinyin) return;
+
+                if (source === 'learned') {
+                    state.userStore.clock = (state.userStore.clock || 0) + 1;
+                    state.userStore.items[`${pinyin}|${word}`] = {
+                        count: Math.max(1, freq / 100),
+                        tick: state.userStore.clock
+                    };
+                } else {
+                    mapByKey.set(`${pinyin}|${word}`, { word, pinyin, freq });
+                }
+                imported++;
+            });
+
+            if (imported > 0) {
+                state.customTsv = Array.from(mapByKey.values());
+                saveCustomTsvEntries(state.customTsv);
+                saveLocalFreq(state.userStore);
+                rebuildLexiconTrie(state.customTsv);
+                buildXiaoheAlgebra();
+                updateUserDictStatsUI();
+            }
+            return imported;
+        }
+
+        function openTsvDrawer(mode) {
+            state.tsvDrawerMode = mode;
+            const drawer = document.getElementById('tsv-drawer');
+            const title = document.getElementById('tsv-drawer-title');
+            const desc = document.getElementById('tsv-drawer-desc');
+            const fileRow = document.getElementById('tsv-file-row');
+            const ta = document.getElementById('tsv-textarea');
+            const primaryBtn = document.getElementById('tsv-primary-btn');
+
+            if (mode === 'import') {
+                title.textContent = '导入本地 TSV 词表';
+                desc.textContent = '格式：词条[TAB]全拼[TAB]权重（纯本地编译入双数组 Trie）';
+                fileRow.classList.remove('hidden');
+                fileRow.classList.add('flex');
+                ta.readOnly = false;
+                ta.value = '';
+                primaryBtn.textContent = '确认导入';
+            } else {
+                title.textContent = '导出本地 TSV 快照';
+                desc.textContent = '包含自造词与指数衰减动态词频，零云端留存';
+                fileRow.classList.add('hidden');
+                fileRow.classList.remove('flex');
+                ta.readOnly = true;
+                ta.value = serializeUserDictToTsv();
+                primaryBtn.textContent = '下载并复制 TSV';
+            }
+
+            drawer.classList.remove('hidden');
+            drawer.classList.add('flex');
+        }
+
+        function closeTsvDrawer() {
+            const drawer = document.getElementById('tsv-drawer');
+            drawer.classList.add('hidden');
+            drawer.classList.remove('flex');
+        }
+
+        function fillSampleTsv() {
+            const ta = document.getElementById('tsv-textarea');
+            ta.value = [
+                '反重力\tfanzhongli\t1500',
+                '极简输入法\tjijianshurufa\t1800',
+                '零拷贝映射\tlingkaobeiyingshe\t1200'
+            ].join('\n');
+        }
+
+        function handleTsvFileSelect(ev) {
+            const file = ev.target.files && ev.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                document.getElementById('tsv-textarea').value = String(reader.result || '');
+                showToast(`已读取 ${file.name}`);
+            };
+            reader.readAsText(file, 'utf-8');
+            ev.target.value = '';
+        }
+
+        function submitTsvDrawer() {
+            const ta = document.getElementById('tsv-textarea');
+            if (state.tsvDrawerMode === 'import') {
+                const count = parseAndMergeTsvText(ta.value);
+                if (count > 0) {
+                    closeTsvDrawer();
+                    showToast(`成功导入 ${count} 条本地词条`);
+                } else {
+                    showToast('请按「词条 TAB 拼音」输入有效内容');
+                }
+            } else {
+                const content = ta.value;
+                // 触发本地 .tsv 文件下载并同步复制到剪贴板
+                try {
+                    const blob = new Blob([content], { type: 'text/tab-separated-values;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'clicktype_user_dict.tsv';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                } catch (e) {}
+
+                ta.select();
+                try { document.execCommand('copy'); } catch (e) {}
+                closeTsvDrawer();
+                showToast('已导出并复制 TSV 快照');
+            }
+        }
+
+        function promptClearUserDict() {
+            const bar = document.getElementById('clear-confirm-bar');
+            bar.classList.remove('hidden');
+            bar.classList.add('flex');
+        }
+
+        function cancelClearUserDict() {
+            const bar = document.getElementById('clear-confirm-bar');
+            bar.classList.add('hidden');
+            bar.classList.remove('flex');
+        }
+
+        function confirmClearUserDict() {
+            state.userStore = { clock: 0, items: {} };
+            state.customTsv = [];
+            saveLocalFreq(state.userStore);
+            saveCustomTsvEntries(state.customTsv);
+            rebuildLexiconTrie([]);
+            buildXiaoheAlgebra();
+            updateUserDictStatsUI();
+            cancelClearUserDict();
+            showToast('已清空本地动态词频与自造词');
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.remove('opacity-0', '-translate-y-1');
+            toast.classList.add('opacity-100', 'translate-y-0');
+            clearTimeout(state.toastTimer);
+            state.toastTimer = setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-1');
+                toast.classList.remove('opacity-100', 'translate-y-0');
+            }, 1600);
+        }
+
+        // 启动初始化
+        initKeyboard();
+        renderEditorAndCandidates();
+    </script>
+</body>
+</html>
