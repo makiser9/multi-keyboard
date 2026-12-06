@@ -1,0 +1,114 @@
+name: Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/unsigned-ipa
+
+jobs:
+  unsigned-ipa:
+    name: Build unsigned ClickType IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          if [ -d /Applications/Xcode_26.6.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          elif [ -d /Applications/Xcode_26.app ]; then
+            sudo xcode-select -s /Applications/Xcode_26.app
+          elif [ -d /Applications/Xcode_16.4.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app
+          elif [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Fetch rime-ice dictionaries
+        run: |
+          set -euo pipefail
+          DEST="$RUNNER_TEMP/rime-ice"
+          if git clone --depth 1 --filter=blob:none --sparse https://github.com/iDvel/rime-ice.git "$DEST" \
+            && git -C "$DEST" sparse-checkout set cn_dicts en_dicts \
+            && [ -d "$DEST/cn_dicts" ]; then
+            echo "Cloned rime-ice dictionaries into $DEST"
+            ls -lh "$DEST/cn_dicts" | head
+          else
+            echo "rime-ice clone failed or incomplete; building TGHZ + curated lexicon only"
+            mkdir -p "$DEST"
+          fi
+          echo "RIME_DIR=$DEST" >> "$GITHUB_ENV"
+
+      - name: Build clicktype.pkdict
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python3 tools/dict_builder/prepare_corpus.py \
+            --tghz tools/dict_builder/data/tghz2013_8105.txt \
+            --rime-dir "${RIME_DIR}" \
+            --out-dir "$RUNNER_TEMP/pkdict-tsv" \
+            --phrases 115000 --english 20000 --bigrams 450000
+          python3 tools/dict_builder/build_pkdict.py \
+            --unigrams "$RUNNER_TEMP/pkdict-tsv/unigrams.tsv" \
+            --bigrams "$RUNNER_TEMP/pkdict-tsv/bigrams.tsv" \
+            --output build/clicktype.pkdict
+          python3 tools/dict_builder/verify_pkdict.py \
+            --pkdict build/clicktype.pkdict \
+            --tghz tools/dict_builder/data/tghz2013_8105.txt
+          test -s build/clicktype.pkdict
+          ls -lh build/clicktype.pkdict
+
+      - name: Generate Xcode project with XcodeGen
+        run: |
+          set -euo pipefail
+          test -s build/clicktype.pkdict
+          (cd ios && xcodegen generate)
+          xcodebuild -project ios/ClickType.xcodeproj -list
+
+      - name: Archive unsigned Release IPA
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/ClickType.xcarchive" "$RUNNER_TEMP/Payload" "$GITHUB_WORKSPACE/ClickType-unsigned.ipa"
+          xcodebuild archive \
+            -project ios/ClickType.xcodeproj \
+            -scheme ClickTypeApp \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/ClickType.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            VALIDATE_PRODUCT=NO
+
+          APP_DIR="$(find "$RUNNER_TEMP/ClickType.xcarchive/Products/Applications" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP_DIR"
+          echo "Archived app: $APP_DIR"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_DIR" "$RUNNER_TEMP/Payload/"
+          (
+            cd "$RUNNER_TEMP"
+            zip -qry "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" Payload
+          )
+          unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa"
+          unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" | grep -q 'Payload/.*\.app/Info\.plist'
+          unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" | grep -q 'PlugIns/ClickTypeKeyboard\.appex/Info\.plist'
+          unzip -l "$GITHUB_WORKSPACE/ClickType-unsigned.ipa" | grep -q 'clicktype.pkdict'
+          ls -lh "$GITHUB_WORKSPACE/ClickType-unsigned.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClickType-unsigned-ipa
+          path: ClickType-unsigned.ipa
+          if-no-files-found: error
