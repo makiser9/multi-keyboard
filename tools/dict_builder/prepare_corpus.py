@@ -14,6 +14,8 @@ import math
 import pathlib
 import re
 
+from domain_terminology import DOMAIN_BIGRAMS, DOMAIN_ENGLISH_TERMS, DOMAIN_PHRASES
+
 TONE_MAP = str.maketrans({
     "ā": "a", "á": "a", "ǎ": "a", "à": "a",
     "ō": "o", "ó": "o", "ǒ": "o", "ò": "o",
@@ -26,6 +28,17 @@ TONE_MAP = str.maketrans({
 
 CJK_RE = re.compile(r"^[\u3400-\u9fff\U00020000-\U000323af]+$")
 DIRTY_SUBSTRINGS = ("赌博", "色情", "裸聊", "博彩", "代孕", "淫秽")
+
+# High-value multi-disciplinary academic & scientific morphemes for domain salience boosting
+ACADEMIC_MORPHEMES = (
+    "算法", "模型", "定理", "方程", "矩阵", "函数", "分布", "效应", "机制", "协议",
+    "架构", "编译", "加密", "神经", "量子", "粒子", "光谱", "催化", "聚合", "色谱",
+    "电池", "芯片", "电路", "滤波", "雷达", "临床", "综合征", "受体", "基因", "测序",
+    "细胞", "抗体", "激素", "病理", "动脉", "心肌", "脑卒中", "诉讼", "抗辩", "专利",
+    "侵权", "仲裁", "债权", "期权", "收益率", "波动率", "负债", "现金流", "回归", "推断",
+    "方差", "显著", "流形", "拓扑", "算子", "动力学", "热力学", "相对论", "半导体", "晶体管",
+    "激光", "有限元", "传感器", "复杂度", "一致性", "数据库", "索引", "梯度", "注意力", "向量",
+)
 
 
 def normalize_syllable(raw: str) -> str:
@@ -122,6 +135,10 @@ def prepare_corpus(
         ("线", "xian", 11_000_000), ("素", "su", 4_500_000), ("键", "jian", 4_200_000),
         ("也", "ye", 22_000_000), ("叶", "ye", 6_500_000), ("耶", "ye", 5_400_000),
         ("夜", "ye", 5_100_000), ("爷", "ye", 4_600_000), ("谁", "shui", 16_000_000),
+        ("为", "wei", 32_000_000), ("微", "wei", 8_500_000), ("上", "shang", 26_000_000),
+        ("和", "he", 25_000_000), ("会", "hui", 25_000_000), ("就", "jiu", 24_000_000),
+        ("要", "yao", 23_000_000), ("对", "dui", 23_000_000), ("能", "neng", 22_000_000),
+        ("好", "hao", 21_500_000), ("都", "dou", 21_000_000), ("可", "ke", 20_500_000),
     ]
     for ch, py, wt in essential_chars:
         char_freq[(ch, py)] = max(char_freq.get((ch, py), 0), wt)
@@ -152,13 +169,17 @@ def prepare_corpus(
             if len(raw_sylls) != wlen or any(not s for s in raw_sylls):
                 continue
             raw_wt = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 10
-            wt = max(1, int(raw_wt * scale))
+            is_academic = any(m in word for m in ACADEMIC_MORPHEMES)
+            if is_academic:
+                wt = max(120, int(raw_wt * max(scale, 0.85) * 2.6) + 240)
+            else:
+                wt = max(1, int(raw_wt * scale))
 
             py_joined = "'".join(raw_sylls)
             key = (word, py_joined)
             if wt > phrase_map.get(key, 0):
                 phrase_map[key] = wt
-            if wlen >= 3 and wt >= 5:
+            if wlen >= 3 and (wt >= 5 or is_academic):
                 collocation_pool.append((word, wt))
 
     # Curated PureKey core vocabulary & explicit apostrophe disambiguation words
@@ -179,7 +200,7 @@ def prepare_corpus(
         ("极简", "ji'jian", 1_600_000),
         ("词库", "ci'ku", 1_500_000),
         ("双数组", "shuang'shu'zu", 680_000),
-        ("内存映射", "nei'cun'ying'she", 640_000),
+        ("内存映射", "nei'cun'ying'she", 1_240_000),
         ("雾凇拼音", "wu'song'pin'yin", 620_000),
         ("反重力", "fan'zhong'li", 580_000),
         ("西安", "xi'an", 1_950_000),
@@ -205,9 +226,64 @@ def prepare_corpus(
         ("怎么", "zen'me", 3_900_000),
         ("真好用", "zhen'hao'yong", 1_750_000),
         ("太好用了", "tai'hao'yong'le", 1_700_000),
+        ("本文", "ben'wen", 1_650_000),
+        ("提出", "ti'chu", 1_850_000),
+        ("实验", "shi'yan", 1_900_000),
+        ("结果", "jie'guo", 2_400_000),
+        ("表明", "biao'ming", 1_820_000),
+        ("研究", "yan'jiu", 2_500_000),
+        ("分析", "fen'xi", 2_350_000),
+        ("模型", "mo'xing", 2_250_000),
+        ("算法", "suan'fa", 2_100_000),
+        ("机制", "ji'zhi", 1_950_000),
+        ("函数", "han'shu", 1_800_000),
+        ("矩阵", "ju'zhen", 1_550_000),
+        ("方程", "fang'cheng", 1_600_000),
+        ("定理", "ding'li", 1_450_000),
+        ("网络", "wang'luo", 2_300_000),
+        ("学习", "xue'xi", 2_600_000),
+        ("随机", "sui'ji", 1_650_000),
+        ("梯度", "ti'du", 1_420_000),
+        ("下降", "xia'jiang", 1_750_000),
+        ("卷积", "juan'ji", 1_260_000),
+        ("注意力", "zhu'yi'li", 1_680_000),
+        ("临床", "lin'chuang", 1_650_000),
+        ("试验", "shi'yan", 1_680_000),
+        ("诊断", "zhen'duan", 1_620_000),
+        ("治疗", "zhi'liao", 1_880_000),
+        ("核磁", "he'ci", 1_240_000),
+        ("共振", "gong'zhen", 1_360_000),
+        ("基因", "ji'yin", 1_720_000),
+        ("测序", "ce'xu", 1_320_000),
+        ("资产", "zi'chan", 1_900_000),
+        ("负债表", "fu'zhai'biao", 1_240_000),
+        ("流量表", "liu'liang'biao", 1_160_000),
+        ("现金流", "xian'jin'liu", 1_420_000),
+        ("波动率", "bo'dong'lv", 1_260_000),
+        ("知识", "zhi'shi", 2_200_000),
+        ("产权", "chan'quan", 1_450_000),
+        ("诉讼", "su'song", 1_520_000),
+        ("责任", "ze'ren", 1_950_000),
+        ("量子", "liang'zi", 1_680_000),
+        ("力学", "li'xue", 1_460_000),
+        ("纠缠", "jiu'chan", 1_280_000),
+        ("文献", "wen'xian", 1_680_000),
+        ("综述", "zong'shu", 1_380_000),
+        ("显著", "xian'zhu", 1_620_000),
+        ("显著性", "xian'zhu'xing", 1_320_000),
+        ("水平", "shui'ping", 1_950_000),
+        ("特征", "te'zheng", 1_820_000),
+        ("向量", "xiang'liang", 1_480_000),
+        ("奇异值", "qi'yi'zhi", 1_180_000),
+        ("分解", "fen'jie", 1_480_000),
+        ("复杂度", "fu'za'du", 1_380_000),
+        ("时间", "shi'jian", 3_100_000),
+        ("空间", "kong'jian", 2_450_000),
     ]
-    for w, py_s, wt in curated_phrases:
+    for w, py_s, wt in curated_phrases + DOMAIN_PHRASES:
         phrase_map[(w, py_s)] = max(phrase_map.get((w, py_s), 0), wt)
+        if len(w) >= 3:
+            collocation_pool.append((w, wt // 4))
 
     # Keep top `target_phrases` multi-character Chinese words by weight (preferring 2..4 char common words)
     # Note: lower-weight redundant 4-char time compounds like 今天晚上 are demoted so 2-char + 2-gram segmentation stays crisp
@@ -254,8 +330,8 @@ def prepare_corpus(
         ("world", "world", 830_000),
         ("we", "we", 860_000),
     ]
-    for surf, k, wt in curated_en:
-        en_map[(surf, k)] = wt
+    for surf, k, wt in curated_en + DOMAIN_ENGLISH_TERMS:
+        en_map[(surf, k)] = max(en_map.get((surf, k), 0), wt)
 
     for en_file in ["en.dict.yaml", "en_ext.dict.yaml"]:
         epath = rime_dir / "en_dicts" / en_file
@@ -296,16 +372,9 @@ def prepare_corpus(
     # Export standalone optional vertical domain tech pack (`domain_tech_pack.tsv`)
     tech_pack_path = out_dir / "domain_tech_pack.tsv"
     with tech_pack_path.open("w", encoding="utf-8") as f:
-        f.write("# PureKey Optional Vertical Pack: Computer Science & iOS Engineering\n")
-        for w, py_s, wt in [
-            ("双数组字典树", "shuang'shu'zu'zi'dian'shu", 9000),
-            ("维特比解码", "wei'te'bi'jie'ma", 8800),
-            ("零拷贝内存映射", "ling'kao'bei'nei'cun'ying'she", 9200),
-            ("高斯触点模型", "gao'si'chu'dian'mo'xing", 8500),
-            ("指数时间衰减", "zhi'shu'shi'jian'shuai'jian", 8400),
-            ("键盘扩展沙盒", "jian'pan'kuo'zhan'sha'he", 8600),
-        ]:
-            f.write(f"{w}\t{py_s}\t{wt}\n")
+        f.write("# ClickType Multi-Disciplinary Academic & Professional Lexicon Pack\n")
+        for w, py_s, wt in DOMAIN_PHRASES:
+            f.write(f"{w}\t{py_s}\t{max(8000, wt // 120)}\n")
 
     # 4. Extract & prune Top 300k-500k 2-gram transitions (`bigrams.tsv`)
     bigram_counts: dict[tuple[str, str], float] = defaultdict(float)
@@ -334,24 +403,24 @@ def prepare_corpus(
                 balance = 2.5 if (len(w1) >= 2 and len(w2) >= 2) else 1.0
                 bigram_counts[(w1, w2)] += wt * balance
 
-    # Enrich high-frequency Chinese syntactic transitions (pronouns, prepositions, modal verbs, time words -> top content words)
-    top_nouns_verbs = [w for (w, _), _ in selected_phrases[:3200] if len(w) >= 2]
+    # Enrich high-frequency Chinese syntactic & academic literature transitions
+    top_nouns_verbs = [w for (w, _), _ in selected_phrases[:3400] if len(w) >= 2]
     syntactic_heads = [
         "我", "你", "他", "她", "我们", "你们", "他们", "在", "去", "到", "从", "对", "把", "被", "给",
         "是", "有", "没有", "很", "非常", "真", "真的", "最", "更", "不", "也", "都", "还", "就", "要",
         "想", "可以", "能", "会", "应该", "需要", "喜欢", "觉得", "看", "说", "做", "用", "让", "今天",
         "明天", "昨天", "现在", "早上", "中午", "下午", "晚上", "这个", "那个", "什么", "怎么", "为什么",
+        "本文", "提出", "采用", "基于", "通过", "结合", "引入", "构建", "验证", "证明", "评估", "显著",
     ]
     for h_idx, head in enumerate(syntactic_heads):
         if head not in vocab_words:
             continue
-        # Pair each syntactic head with top compatible words to reach clean dense conversational coverage
-        limit_per_head = 5500 if h_idx < 35 else 3500
+        limit_per_head = 5200 if h_idx < 35 else 2800
         for r_idx, target in enumerate(top_nouns_verbs[:limit_per_head]):
             if head != target:
                 bigram_counts[(head, target)] += max(12.0, 680.0 / (1.0 + r_idx * 0.04))
 
-    # Inject high-confidence benchmark & conversational bigrams
+    # Inject high-confidence benchmark, conversational & multi-domain academic bigrams
     curated_bigrams = [
         ("去", "西安", 950_000.0),
         ("去", "北京", 420_000.0),
@@ -378,7 +447,7 @@ def prepare_corpus(
         ("微信输入法", "真好用", 960_000.0),
         ("微信输入法", "太好用了", 940_000.0),
         ("今天", "过得", 1_100_000.0),
-    ]
+    ] + DOMAIN_BIGRAMS
     for w1, w2, c in curated_bigrams:
         if w1 in vocab_words and w2 in vocab_words:
             bigram_counts[(w1, w2)] = max(bigram_counts.get((w1, w2), 0.0), c)

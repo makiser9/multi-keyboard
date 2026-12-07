@@ -281,20 +281,20 @@
                     <button id="key-mode-123" type="button" onclick="toggleNumberPanel()" class="pk-key w-[40px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-900 dark:text-zinc-100 text-[12px] font-mono font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
                         123
                     </button>
-                    <button id="key-lang" type="button" onclick="handleSecondaryModeKey()" class="pk-key w-[44px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-900 dark:text-zinc-100 text-[13px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
-                        中/英
+                    <button id="key-lang" type="button" onclick="handleSecondaryModeKey()" class="pk-key w-[44px] h-[42px] rounded-[7px] bg-[#D8D8DE] dark:bg-[#2A2A2E] text-zinc-900 dark:text-zinc-100 text-[12px] font-mono font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
+                        CN/EN
                     </button>
                     <button type="button" onclick="insertPunctuation('comma')" class="pk-key w-[33px] h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-900 dark:text-zinc-100 text-[16px] flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
                         <span id="punct-comma">，</span>
                     </button>
                     <button id="key-space" type="button" class="pk-key flex-1 h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-600 dark:text-zinc-300 text-[13px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] touch-none">
-                        <span id="space-label">ClickType · 空格</span>
+                        <span id="space-label">ClickType</span>
                     </button>
                     <button type="button" onclick="insertPunctuation('period')" class="pk-key w-[33px] h-[42px] rounded-[7px] bg-white dark:bg-[#3A3A3E] text-zinc-900 dark:text-zinc-100 text-[16px] flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.18)] dark:shadow-[0_1px_0_rgba(0,0,0,0.5)] shrink-0">
                         <span id="punct-period">。</span>
                     </button>
-                    <button id="key-return" type="button" onclick="handleReturn()" class="pk-key w-[62px] h-[42px] rounded-[7px] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[13px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.22)] shrink-0">
-                        换行
+                    <button id="key-return" type="button" onclick="handleReturn()" class="pk-key w-[62px] h-[42px] rounded-[7px] bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[15px] font-medium flex items-center justify-center shadow-[0_1px_0_rgba(0,0,0,0.22)] shrink-0">
+                        ⏎
                     </button>
                 </div>
             </div>
@@ -2309,7 +2309,7 @@
                 const totalDx = ev.clientX - startX;
                 if (!state.isTrackpadDragging && Math.abs(totalDx) >= 6) {
                     state.isTrackpadDragging = true;
-                    document.getElementById('space-label').textContent = '◀ 滑动移动光标 ▶';
+                    document.getElementById('space-label').textContent = '‹     ›';
                 }
                 if (state.isTrackpadDragging) {
                     const delta = ev.clientX - lastStepX;
@@ -2371,7 +2371,7 @@
             const langBtn = document.getElementById('key-lang');
             if (langBtn) {
                 if (state.kbLayer === 'alpha') {
-                    langBtn.innerHTML = state.isEnglish ? 'EN' : (state.shuangpinEnabled ? '双/英' : '中/英');
+                    langBtn.innerHTML = state.isEnglish ? 'EN/CN' : (state.shuangpinEnabled ? 'SP/EN' : 'CN/EN');
                 } else if (state.kbLayer === 'num') {
                     langBtn.innerHTML = '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8"/><line x1="9" y1="9.5" x2="9.01" y2="9.5" stroke-width="2.4"/><line x1="15" y1="9.5" x2="15.01" y2="9.5" stroke-width="2.4"/></svg>';
                 } else {
@@ -2381,8 +2381,8 @@
 
             if (!state.isTrackpadDragging) {
                 const spaceLabel = state.isEnglish
-                    ? 'ClickType · Space'
-                    : (state.shuangpinEnabled ? 'ClickType · 小鹤双拼' : 'ClickType · 空格');
+                    ? 'ClickType · EN'
+                    : (state.shuangpinEnabled ? 'ClickType · SP' : 'ClickType');
                 document.getElementById('space-label').textContent = spaceLabel;
             }
             document.getElementById('punct-comma').textContent = state.isEnglish ? ',' : '，';

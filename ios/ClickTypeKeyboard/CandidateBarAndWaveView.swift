@@ -356,7 +356,11 @@ public final class CandidateBarAndWaveView: UIView {
                 btn.setTitle("AI+", for: .normal)
                 btn.tag = 1
             case "live_translate":
-                btn.setTitle("文/A", for: .normal)
+                if let trImg = UIImage(systemName: "translate", withConfiguration: symCfg) {
+                    btn.setImage(trImg, for: .normal)
+                } else {
+                    btn.setTitle("A⇄", for: .normal)
+                }
                 btn.tag = 2
                 translateBtnRef = btn
             case "clipboard":
@@ -671,10 +675,12 @@ public final class CandidateBarAndWaveView: UIView {
     }
 
     @objc private func handleMainMenuTap() {
+        ClickTypeHaptics.shared.functionTap()
         onToolbarAction?(.mainMenu)
     }
 
     @objc private func handleToolbarItemTap(_ sender: UIButton) {
+        ClickTypeHaptics.shared.functionTap()
         switch sender.tag {
         case 1: onToolbarAction?(.aiAsk)
         case 2: onToolbarAction?(.liveTranslate)
@@ -694,31 +700,37 @@ public final class CandidateBarAndWaveView: UIView {
 
     @objc private func handleAssocTap(_ sender: UIButton) {
         if let txt = sender.title(for: .normal), !txt.isEmpty {
+            ClickTypeHaptics.shared.commitTap()
             onSelectAssociation?(txt)
         }
     }
 
     @objc private func handleSemanticAITap() {
         if let q = activeSemanticQuery {
+            ClickTypeHaptics.shared.functionTap()
             onTapSemanticAICapsule?(q)
         }
     }
 
     @objc private func handleAIResponseTap(_ sender: UIButton) {
         if let full = sender.accessibilityValue, !full.isEmpty {
+            ClickTypeHaptics.shared.commitTap()
             onSelectAIResponse?(full)
         }
     }
 
     @objc private func handleDismissBanner() {
+        ClickTypeHaptics.shared.selectionTick()
         onDismissBannerOrAssociations?()
     }
 
     @objc private func handleVoiceTap() {
+        ClickTypeHaptics.shared.commitTap()
         onTapVoiceButton?()
     }
 
     @objc private func handleExpandTap() {
+        ClickTypeHaptics.shared.functionTap()
         isDrawerExpanded.toggle()
         onToggleDrawer?(isDrawerExpanded)
     }

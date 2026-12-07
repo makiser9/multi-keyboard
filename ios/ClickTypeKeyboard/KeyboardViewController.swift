@@ -18,12 +18,18 @@ public final class KeyboardViewController: UIInputViewController {
     private var translationHeightConstraint: NSLayoutConstraint?
 
     private let candidateBar = CandidateBarAndWaveView()
+    private var candidateBarHeightConstraint: NSLayoutConstraint?
     private let canvasView = ClickTypeCanvasView()
     private let fullCoverPanels = FullCoverPanelsView()
 
-    // Height constants (pt)
-    private let baseKeyboardHeight: CGFloat = 260
-    private let translationBarHeight: CGFloat = 54
+    // Ergonomic adaptive height constants (pt): generous 48pt keys in portrait, compact 36pt keys in landscape
+    private var currentBaseKeyboardHeight: CGFloat {
+        traitCollection.verticalSizeClass == .compact ? 208 : 270
+    }
+    private var currentCandidateBarHeight: CGFloat {
+        traitCollection.verticalSizeClass == .compact ? 36 : 42
+    }
+    private let translationBarHeight: CGFloat = 52
 
     // Auxiliary buffers for non-Pinyin modes (Stroke, Wubi, Japanese, Korean, European, Handwriting)
     private var auxRawBuffer: String = ""
@@ -51,12 +57,14 @@ public final class KeyboardViewController: UIInputViewController {
         setupLayout()
         setupEngine()
         setupDictationBridge()
+        updateAdaptiveHeightMetrics()
         syncAppearanceAndReturnKey()
     }
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         let prefs = ClickTypePreferences.shared
+        ClickTypeHaptics.shared.prepareAll()
         canvasView.keyboardMode = prefs.keyboardMode
         canvasView.needsGlobeKey = needsInputModeSwitchKey
         fullCoverPanels.allowPasteboardRead = hasFullAccess
@@ -67,12 +75,14 @@ public final class KeyboardViewController: UIInputViewController {
         if dictation.isModuleEnabled && hasFullAccess {
             dictation.attachIfNeeded(to: rootContainer)
         }
+        updateAdaptiveHeightMetrics()
         syncAppearanceAndReturnKey()
         refreshCandidatesUI()
     }
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        ClickTypeHaptics.shared.prepareAll()
         canvasView.needsGlobeKey = needsInputModeSwitchKey
         canvasView.setNeedsLayout()
         canvasView.setNeedsDisplay()
@@ -102,7 +112,14 @@ public final class KeyboardViewController: UIInputViewController {
 
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        updateAdaptiveHeightMetrics()
         syncAppearanceAndReturnKey()
+    }
+
+    private func updateAdaptiveHeightMetrics() {
+        let baseH = currentBaseKeyboardHeight
+        candidateBarHeightConstraint?.constant = currentCandidateBarHeight
+        rootHeightConstraint?.constant = isLiveTranslationOpen ? (baseH + translationBarHeight) : baseH
     }
 
     // MARK: - Bulletproof AutoLayout Hierarchy
@@ -111,7 +128,7 @@ public final class KeyboardViewController: UIInputViewController {
         rootContainer.clipsToBounds = false
         view.addSubview(rootContainer)
 
-        let hc = rootContainer.heightAnchor.constraint(equalToConstant: baseKeyboardHeight)
+        let hc = rootContainer.heightAnchor.constraint(equalToConstant: currentBaseKeyboardHeight)
         hc.priority = UILayoutPriority(999)
         self.rootHeightConstraint = hc
 
@@ -130,6 +147,8 @@ public final class KeyboardViewController: UIInputViewController {
 
         let trH = translationOverlay.heightAnchor.constraint(equalToConstant: 0)
         self.translationHeightConstraint = trH
+        let cbH = candidateBar.heightAnchor.constraint(equalToConstant: currentCandidateBarHeight)
+        self.candidateBarHeightConstraint = cbH
 
         NSLayoutConstraint.activate([
             rootContainer.topAnchor.constraint(equalTo: view.topAnchor),
@@ -146,7 +165,7 @@ public final class KeyboardViewController: UIInputViewController {
             candidateBar.topAnchor.constraint(equalTo: translationOverlay.bottomAnchor),
             candidateBar.leadingAnchor.constraint(equalTo: rootContainer.leadingAnchor),
             candidateBar.trailingAnchor.constraint(equalTo: rootContainer.trailingAnchor),
-            candidateBar.heightAnchor.constraint(equalToConstant: 44),
+            cbH,
 
             canvasView.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
             canvasView.leadingAnchor.constraint(equalTo: rootContainer.leadingAnchor),
@@ -386,7 +405,7 @@ public final class KeyboardViewController: UIInputViewController {
 
         translationOverlay.isHidden = !open
         translationHeightConstraint?.constant = open ? translationBarHeight : 0
-        rootHeightConstraint?.constant = open ? (baseKeyboardHeight + translationBarHeight) : baseKeyboardHeight
+        updateAdaptiveHeightMetrics()
         updateTranslationOverlayUI()
         inputView?.setNeedsLayout()
         view.layoutIfNeeded()
@@ -436,11 +455,11 @@ public final class KeyboardViewController: UIInputViewController {
             return auxRawBuffer
         case .stroke:
             return auxRawBuffer
-                .replacingOccurrences(of: "1", with: "一")
-                .replacingOccurrences(of: "2", with: "丨")
-                .replacingOccurrences(of: "3", with: "丿")
-                .replacingOccurrences(of: "4", with: "丶")
-                .replacingOccurrences(of: "5", with: "ㄥ")
+                .replacingOccurrences(of: "1", with: "㇐")
+                .replacingOccurrences(of: "2", with: "㇑")
+                .replacingOccurrences(of: "3", with: "㇒")
+                .replacingOccurrences(of: "4", with: "㇔")
+                .replacingOccurrences(of: "5", with: "㇕")
         case .japanese:
             return ClickTypeJapaneseDecoder.decode(auxRawBuffer).hiragana
         case .korean:
@@ -496,6 +515,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func commitDisplayedCandidate(at displayIdx: Int, candidate: ClickTypeCandidate) {
         assocRevertTimer?.invalidate()
+        ClickTypeHaptics.shared.commitTap()
 
         // 1. Inline Emoji Candidate (id < 0) or Auxiliary Decoder Mode
         if candidate.id < 0 || !usesCppPinyinEngine {
@@ -918,8 +938,8 @@ public final class KeyboardViewController: UIInputViewController {
             engine.setContext("")
             return
         }
-        let suffix = String(before.suffix(2)).trimmingCharacters(in: .whitespacesAndNewlines)
-        engine.setContext(suffix.count >= 2 ? String(suffix.suffix(1)) : suffix)
+        let suffix = String(before.suffix(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+        engine.setContext(suffix)
     }
 
     private func refreshCandidatesUI(preservePostCommit: Bool = false) {
@@ -981,12 +1001,16 @@ public final class KeyboardViewController: UIInputViewController {
         fullCoverPanels.applyTheme(dark: isDark)
 
         switch textDocumentProxy.returnKeyType {
-        case .send: canvasView.returnKeyTitle = "发送"
-        case .search, .google, .yahoo: canvasView.returnKeyTitle = "搜索"
-        case .go, .route: canvasView.returnKeyTitle = "前往"
-        case .done: canvasView.returnKeyTitle = "完成"
-        case .next: canvasView.returnKeyTitle = "下一项"
-        default: canvasView.returnKeyTitle = "换行"
+        case .send:
+            canvasView.returnIconKind = .send
+        case .search, .google, .yahoo:
+            canvasView.returnIconKind = .search
+        case .go, .route, .next:
+            canvasView.returnIconKind = .go
+        case .done:
+            canvasView.returnIconKind = .done
+        default:
+            canvasView.returnIconKind = .returnArrow
         }
     }
 }

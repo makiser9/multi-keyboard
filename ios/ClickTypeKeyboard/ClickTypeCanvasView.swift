@@ -1,6 +1,9 @@
 import UIKit
 
-/// 原生高性能多键盘画布：支持微信规范九宫格拼音（含左侧标点/音节筛选列）、全键盘 26 键（含上标下滑输入与不裁切放大气泡）、双拼、五笔、笔画、60fps 手写板、韩语二套式、日语罗马音及欧洲重音键盘
+/// 原生高性能多键盘画布：
+/// - 全键无中文极简图标/字母设计（SF Symbols 矢量功能键 + 双重字重 CN/EN + 纯净空格键 + 纯笔画符号）
+/// - 等宽对齐 26 键人体工学布局、对称宽触控区九宫格、无死区 Voronoi 命中回退与双拇指极速连击不吞字（N-Key Rollover）
+/// - 接入 `ClickTypeHaptics` 零延迟 `.rigid` 刚性微动触觉引擎
 @MainActor
 public final class ClickTypeCanvasView: UIView {
 
@@ -15,6 +18,24 @@ public final class ClickTypeCanvasView: UIView {
         case capsLock
     }
 
+    public enum ReturnIconKind: Equatable {
+        case returnArrow
+        case send
+        case search
+        case go
+        case done
+
+        var sfSymbolName: String {
+            switch self {
+            case .returnArrow: return "return"
+            case .send: return "paperplane.fill"
+            case .search: return "magnifyingglass"
+            case .go: return "arrow.right"
+            case .done: return "checkmark"
+            }
+        }
+    }
+
     public enum KeyAction {
         case letter(Character, normX: Float, normY: Float, keyW: Float, keyH: Float)
         case t9Digit(Character)          // '1'..'9'
@@ -22,16 +43,16 @@ public final class ClickTypeCanvasView: UIView {
         case symbol(String, autoReturnPrimary: Bool)
         case shift
         case backspace
-        case retype                      // 重输 / 重写
+        case retype
         case toggle123
-        case toggleMoreSymbols           // 打开符号面板或切换 #+=
+        case toggleMoreSymbols
         case openEmojiPanel
         case openSymbolsPanel
         case openKeyboardSelector
-        case toggleLanguage              // 中/英
-        case nextSystemKeyboard          // 🌐 地球键（iPad / 非全面屏机型）
+        case toggleLanguage
+        case nextSystemKeyboard
         case space
-        case longPressVoice              // 长按空格唤起语音输入
+        case longPressVoice
         case moveCursor(offset: Int)
         case returnKey
     }
@@ -79,7 +100,7 @@ public final class ClickTypeCanvasView: UIView {
     public var needsGlobeKey: Bool = false {
         didSet { rebuildKeySpec(); setNeedsDisplay() }
     }
-    public var returnKeyTitle: String = "换行" {
+    public var returnIconKind: ReturnIconKind = .returnArrow {
         didSet { rebuildKeySpec(); setNeedsDisplay() }
     }
     public var handwritingLookupMode: Bool = false {
@@ -89,15 +110,19 @@ public final class ClickTypeCanvasView: UIView {
     private struct KeySpec {
         let id: String
         let label: String
-        let sublabel: String?
+        let systemIcon: String?
+        let dualLang: (active: String, inactive: String)?
         let superscript: String?
+        let showMicBadge: Bool
         let frame: CGRect
+        let cornerRadius: CGFloat
         let isFunctional: Bool
         let isPrimaryReturn: Bool
         let isDisabled: Bool
     }
 
     private var keySpecs: [KeySpec] = []
+    private weak var activeTouch: UITouch?
     private var activeKeyID: String?
     private var touchBeganKeyID: String?
     private var touchStartPt: CGPoint = .zero
@@ -115,10 +140,9 @@ public final class ClickTypeCanvasView: UIView {
     // 60fps Smooth Handwriting Canvas
     private let handwritingView = HandwritingPadCanvas()
 
-    // Unclipped Popout Magnifier Bubble (80ms linger)
+    // Unclipped Popout Magnifier Bubble
     private let calloutBubble = UILabel()
     private var bubbleHideWorkItem: DispatchWorkItem?
-    private let haptic = UIImpactFeedbackGenerator(style: .light)
 
     // Timers: Backspace repeat & Space/Key long-press
     private var backspaceDelayTimer: Timer?
@@ -132,19 +156,24 @@ public final class ClickTypeCanvasView: UIView {
     private var spaceStartX: CGFloat = 0
     private var spaceLastStepX: CGFloat = 0
 
-    // Candidate Grid Drawer (with built-in Backspace so user is never trapped!)
+    // Candidate Grid Drawer (Zero Chinese labels on controls)
     private let drawerContainer = UIView()
-    private let filterSeg = UISegmentedControl(items: ["全部", "单字", "词组"])
+    private let filterSeg = UISegmentedControl(items: ["ALL", "1", "2+"])
     private let drawerBackspaceBtn = UIButton(type: .system)
     private let collapseBtn = UIButton(type: .system)
     private let drawerScroll = UIScrollView()
     private var drawerCandidates: [ClickTypeCandidate] = []
 
+    // Auto-return punctuation set on `123` / `#+=` layer (numeric connectors like `.`, `-`, `/`, `:` stay on 123)
+    private static let sentenceAutoReturnSymbols: Set<String> = [
+        "，", "。", "？", "！", "、", "；", "…", ",", "?", "!", ";"
+    ]
+
     public override init(frame: CGRect) {
         super.init(frame: frame)
-        // 核心防压扁修复：强制 bounds 变化时重新绘制，彻底杜绝 CALayer 位图缩放压扁
         self.contentMode = .redraw
-        self.isMultipleTouchEnabled = false
+        // 开启多点触控以支持双拇指重叠交替连击（N-Key Rollover），彻底消除高速打字吞键
+        self.isMultipleTouchEnabled = true
         self.isOpaque = true
         self.clipsToBounds = false
 
@@ -159,7 +188,7 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     private func setupT9LeftStrip() {
-        t9LeftCard.layer.cornerRadius = 7
+        t9LeftCard.layer.cornerRadius = 8
         t9LeftCard.clipsToBounds = true
         addSubview(t9LeftCard)
 
@@ -169,7 +198,7 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     private func setupHandwritingPad() {
-        handwritingView.layer.cornerRadius = 8
+        handwritingView.layer.cornerRadius = 9
         handwritingView.isHidden = true
         handwritingView.onStrokesUpdated = { [weak self] strokes in
             self?.onHandwritingStrokesChanged?(strokes)
@@ -178,12 +207,13 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     private func setupCalloutBubble() {
-        calloutBubble.font = .systemFont(ofSize: 24, weight: .semibold)
+        calloutBubble.font = .systemFont(ofSize: 25, weight: .semibold)
         calloutBubble.textAlignment = .center
-        calloutBubble.layer.cornerRadius = 10
+        calloutBubble.layer.cornerRadius = 9
         calloutBubble.layer.masksToBounds = false
+        calloutBubble.layer.borderWidth = 0.5
         calloutBubble.layer.shadowColor = UIColor.black.cgColor
-        calloutBubble.layer.shadowOpacity = 0.20
+        calloutBubble.layer.shadowOpacity = 0.18
         calloutBubble.layer.shadowOffset = CGSize(width: 0, height: 3)
         calloutBubble.layer.shadowRadius = 6
         calloutBubble.isHidden = true
@@ -206,15 +236,14 @@ public final class ClickTypeCanvasView: UIView {
         filterSeg.addTarget(self, action: #selector(handleFilterChanged), for: .valueChanged)
         drawerContainer.addSubview(filterSeg)
 
-        drawerBackspaceBtn.setTitle("⌫", for: .normal)
-        drawerBackspaceBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        drawerBackspaceBtn.setImage(UIImage(systemName: "delete.left", withConfiguration: symCfg), for: .normal)
         drawerBackspaceBtn.layer.cornerRadius = 7
         drawerBackspaceBtn.addTarget(self, action: #selector(handleDrawerBackspaceDown), for: .touchDown)
         drawerBackspaceBtn.addTarget(self, action: #selector(handleDrawerBackspaceUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         drawerContainer.addSubview(drawerBackspaceBtn)
 
-        collapseBtn.setTitle("收起 ↑", for: .normal)
-        collapseBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+        collapseBtn.setImage(UIImage(systemName: "chevron.up", withConfiguration: symCfg), for: .normal)
         collapseBtn.layer.cornerRadius = 7
         collapseBtn.addTarget(self, action: #selector(handleCollapseTap), for: .touchUpInside)
         drawerContainer.addSubview(collapseBtn)
@@ -246,18 +275,20 @@ public final class ClickTypeCanvasView: UIView {
     public func applyTheme(dark: Bool) {
         self.isDark = dark
         let bg = ClickTypePalette.keyboardBackground(dark: dark)
+        let fg = ClickTypePalette.keyForeground(dark: dark)
         backgroundColor = bg
         drawerContainer.backgroundColor = bg
         t9LeftCard.backgroundColor = ClickTypePalette.funcKeyBackground(dark: dark)
         handwritingView.applyTheme(dark: dark)
 
         drawerBackspaceBtn.backgroundColor = ClickTypePalette.funcKeyBackground(dark: dark)
-        drawerBackspaceBtn.setTitleColor(ClickTypePalette.keyForeground(dark: dark), for: .normal)
+        drawerBackspaceBtn.tintColor = fg
         collapseBtn.backgroundColor = ClickTypePalette.funcKeyBackground(dark: dark)
-        collapseBtn.setTitleColor(ClickTypePalette.keyForeground(dark: dark), for: .normal)
+        collapseBtn.tintColor = fg
 
         calloutBubble.backgroundColor = ClickTypePalette.popupBackground(dark: dark)
-        calloutBubble.textColor = ClickTypePalette.keyForeground(dark: dark)
+        calloutBubble.textColor = fg
+        calloutBubble.layer.borderColor = ClickTypePalette.keyBorder(dark: dark).cgColor
 
         refreshT9LeftStrip()
         if !drawerContainer.isHidden {
@@ -282,10 +313,10 @@ public final class ClickTypeCanvasView: UIView {
         refreshT9LeftStrip()
 
         drawerContainer.frame = bounds
-        filterSeg.frame = CGRect(x: 8, y: 4, width: 162, height: 28)
-        collapseBtn.frame = CGRect(x: bounds.width - 66, y: 4, width: 58, height: 28)
-        drawerBackspaceBtn.frame = CGRect(x: collapseBtn.frame.minX - 50, y: 4, width: 44, height: 28)
-        drawerScroll.frame = CGRect(x: 8, y: 38, width: max(0, bounds.width - 16), height: max(0, bounds.height - 42))
+        filterSeg.frame = CGRect(x: 8, y: 5, width: 152, height: 28)
+        collapseBtn.frame = CGRect(x: bounds.width - 54, y: 5, width: 46, height: 28)
+        drawerBackspaceBtn.frame = CGRect(x: collapseBtn.frame.minX - 52, y: 5, width: 46, height: 28)
+        drawerScroll.frame = CGRect(x: 8, y: 39, width: max(0, bounds.width - 16), height: max(0, bounds.height - 43))
         if !drawerContainer.isHidden {
             reloadDrawerGrid()
         }
@@ -319,11 +350,11 @@ public final class ClickTypeCanvasView: UIView {
             for (idx, syll) in t9Syllables.enumerated() {
                 let btn = UIButton(type: .system)
                 btn.tag = idx
-                btn.frame = CGRect(x: 2, y: CGFloat(idx) * slotH + 1, width: t9LeftCard.bounds.width - 4, height: slotH - 2)
+                btn.frame = CGRect(x: 2.5, y: CGFloat(idx) * slotH + 1.5, width: t9LeftCard.bounds.width - 5, height: slotH - 3)
                 btn.setTitle(syll, for: .normal)
                 let active = (idx == t9SelectedIndex)
                 btn.titleLabel?.font = .systemFont(ofSize: 13.5, weight: active ? .semibold : .regular)
-                btn.layer.cornerRadius = 6
+                btn.layer.cornerRadius = 6.5
                 if active {
                     btn.backgroundColor = ClickTypePalette.activeSyllableBackground(dark: isDark)
                 }
@@ -335,9 +366,9 @@ public final class ClickTypeCanvasView: UIView {
         } else {
             for (idx, punct) in idlePunctuations.enumerated() {
                 let btn = UIButton(type: .system)
-                btn.frame = CGRect(x: 2, y: CGFloat(idx) * slotH + 1, width: t9LeftCard.bounds.width - 4, height: slotH - 2)
+                btn.frame = CGRect(x: 2.5, y: CGFloat(idx) * slotH + 1.5, width: t9LeftCard.bounds.width - 5, height: slotH - 3)
                 btn.setTitle(punct, for: .normal)
-                btn.titleLabel?.font = .systemFont(ofSize: 16, weight: .regular)
+                btn.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
                 btn.setTitleColor(ClickTypePalette.keyForeground(dark: isDark), for: .normal)
                 btn.addTarget(self, action: #selector(handleLeftPunctTap(_:)), for: .touchUpInside)
                 t9LeftScroll.addSubview(btn)
@@ -347,13 +378,13 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     @objc private func handleT9SyllableTap(_ sender: UIButton) {
-        if ClickTypePreferences.shared.hapticEnabled { haptic.impactOccurred() }
+        ClickTypeHaptics.shared.selectionTick()
         onSelectT9Syllable?(sender.tag)
     }
 
     @objc private func handleLeftPunctTap(_ sender: UIButton) {
         guard let sym = sender.title(for: .normal), !sym.isEmpty else { return }
-        if ClickTypePreferences.shared.hapticEnabled { haptic.impactOccurred() }
+        ClickTypeHaptics.shared.keyTap()
         onKeyAction?(.symbol(sym, autoReturnPrimary: false))
     }
 
@@ -392,7 +423,7 @@ public final class ClickTypeCanvasView: UIView {
             btn.setTitleColor(ClickTypePalette.keyForeground(dark: isDark), for: .normal)
             btn.setTitle(cand.word, for: .normal)
             btn.titleLabel?.font = .systemFont(ofSize: 15, weight: origIdx == 0 ? .semibold : .regular)
-            btn.layer.cornerRadius = 7
+            btn.layer.cornerRadius = 7.5
             btn.addTarget(self, action: #selector(handleDrawerCandTap(_:)), for: .touchUpInside)
             drawerScroll.addSubview(btn)
 
@@ -406,8 +437,15 @@ public final class ClickTypeCanvasView: UIView {
         drawerScroll.contentSize = CGSize(width: drawerScroll.bounds.width, height: CGFloat(totalRows) * (cellH + gap) + 6)
     }
 
-    @objc private func handleFilterChanged() { reloadDrawerGrid() }
-    @objc private func handleCollapseTap() { onCloseDrawer?() }
+    @objc private func handleFilterChanged() {
+        ClickTypeHaptics.shared.selectionTick()
+        reloadDrawerGrid()
+    }
+
+    @objc private func handleCollapseTap() {
+        ClickTypeHaptics.shared.functionTap()
+        onCloseDrawer?()
+    }
 
     @objc private func handleDrawerCandTap(_ sender: UIButton) {
         let idx = sender.tag
@@ -416,6 +454,7 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     @objc private func handleDrawerBackspaceDown() {
+        ClickTypeHaptics.shared.functionTap()
         onKeyAction?(.backspace)
         startBackspaceRepeat()
     }
@@ -424,18 +463,19 @@ public final class ClickTypeCanvasView: UIView {
         stopBackspaceRepeat()
     }
 
-    // MARK: - Proportional Dynamic Key Layout Builder (Zero Hardcoded Overflow / Zero Squashing)
+    // MARK: - Proportional Ergonomic Key Layout Builder (Uniform Key Widths & Zero Chinese on Keys)
     private func rebuildKeySpec() {
         let w = bounds.width
         let h = bounds.height
         guard w > 60, h > 80 else { return }
 
         var specs: [KeySpec] = []
-        let sidePad: CGFloat = 5
-        let topPad: CGFloat = 5
-        let bottomPad: CGFloat = 5
-        let hGap: CGFloat = 5
-        let vGap: CGFloat = min(7, max(4, h * 0.03))
+        let isCompactH = (h < 190)
+        let sidePad: CGFloat = 3.5
+        let topPad: CGFloat = isCompactH ? 4.0 : 6.0
+        let bottomPad: CGFloat = isCompactH ? 4.0 : 5.0
+        let hGap: CGFloat = 6.0
+        let vGap: CGFloat = isCompactH ? 5.5 : min(9.0, max(7.0, h * 0.037))
         let usableW = w - sidePad * 2
         let usableH = h - topPad - bottomPad
         let keyH = (usableH - vGap * 3) / 4.0
@@ -444,26 +484,41 @@ public final class ClickTypeCanvasView: UIView {
             topPad + CGFloat(r) * (keyH + vGap)
         }
 
-        let enterLabel = (isComposing || (usesHandwritingCanvas && hasHandwritingStrokes)) ? "确定" : returnKeyTitle
+        let confirmComposing = (isComposing || (usesHandwritingCanvas && hasHandwritingStrokes))
+            && (usesFiveColumnGrid || usesHandwritingCanvas || keyboardMode == .korean || keyboardMode == .japanese)
+        let returnSymbol = confirmComposing ? "checkmark" : returnIconKind.sfSymbolName
 
         switch layerMode {
         case .numbers(let more):
-            buildNumbersLayer(&specs, w: w, sidePad: sidePad, usableW: usableW, hGap: hGap, keyH: keyH, rowY: rowY, more: more, enterLabel: enterLabel)
+            buildNumbersLayer(&specs, w: w, sidePad: sidePad, usableW: usableW, hGap: hGap, keyH: keyH, rowY: rowY, more: more, returnSymbol: returnSymbol)
 
         case .primary:
             if usesFiveColumnGrid {
-                buildFiveColumnGrid(&specs, sidePad: sidePad, usableW: usableW, hGap: hGap, vGap: vGap, keyH: keyH, rowY: rowY, enterLabel: enterLabel)
+                buildFiveColumnGrid(&specs, sidePad: sidePad, usableW: usableW, hGap: hGap, vGap: vGap, keyH: keyH, rowY: rowY, returnSymbol: returnSymbol)
             } else if usesHandwritingCanvas {
-                buildHandwritingLayout(&specs, sidePad: sidePad, usableW: usableW, hGap: hGap, vGap: vGap, keyH: keyH, rowY: rowY, enterLabel: enterLabel)
+                buildHandwritingLayout(&specs, sidePad: sidePad, usableW: usableW, hGap: hGap, vGap: vGap, keyH: keyH, rowY: rowY, returnSymbol: returnSymbol)
             } else {
-                buildQwerty26Layout(&specs, w: w, sidePad: sidePad, usableW: usableW, hGap: hGap, keyH: keyH, rowY: rowY, enterLabel: enterLabel)
+                buildQwerty26Layout(&specs, w: w, sidePad: sidePad, usableW: usableW, hGap: hGap, keyH: keyH, rowY: rowY, returnSymbol: returnSymbol)
             }
         }
 
         self.keySpecs = specs
     }
 
-    // 1. WeChat Spec 5-Column Grid (`t9_pinyin` & `stroke`, weights [0.16, 0.226, 0.226, 0.226, 0.162])
+    private func currentLanguagePairLabel() -> (active: String, inactive: String) {
+        switch keyboardMode {
+        case .japanese:
+            return isEnglish ? ("EN", "/JA") : ("JA", "/EN")
+        case .korean:
+            return isEnglish ? ("EN", "/KO") : ("KO", "/EN")
+        case .european:
+            return isEnglish ? ("EN", "/EU") : ("EU", "/EN")
+        default:
+            return isEnglish ? ("EN", "/CN") : ("CN", "/EN")
+        }
+    }
+
+    // 1. Symmetric Ergonomic 5-Column Grid (`t9_pinyin` & `stroke`, weights [0.152, 0.232, 0.232, 0.232, 0.152])
     private func buildFiveColumnGrid(
         _ specs: inout [KeySpec],
         sidePad: CGFloat,
@@ -472,10 +527,10 @@ public final class ClickTypeCanvasView: UIView {
         vGap: CGFloat,
         keyH: CGFloat,
         rowY: (Int) -> CGFloat,
-        enterLabel: String
+        returnSymbol: String
     ) {
         let totalColsW = usableW - hGap * 4
-        let weights: [CGFloat] = [0.160, 0.226, 0.226, 0.226, 0.162]
+        let weights: [CGFloat] = [0.152, 0.232, 0.232, 0.232, 0.152]
         var colX: [CGFloat] = []
         var colW: [CGFloat] = []
         var cx = sidePad
@@ -485,19 +540,20 @@ public final class ClickTypeCanvasView: UIView {
             colW.append(cw)
             cx += cw + hGap
         }
+        let rCorner: CGFloat = 8.0
 
-        // Left Column: Top 3-row strip card + Row 4 `符号`
+        // Left Column: Top 3-row punctuation/syllable strip + Row 4 `#+=`
         let stripH = keyH * 3 + vGap * 2
         t9LeftCard.frame = CGRect(x: colX[0], y: rowY(0), width: colW[0], height: stripH)
         specs.append(KeySpec(
-            id: "fn:symbols", label: "符号", sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[0], y: rowY(3), width: colW[0], height: keyH),
+            id: "fn:symbols", label: "#+=", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[0], y: rowY(3), width: colW[0], height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: false, isDisabled: false
         ))
 
         if keyboardMode == .t9Pinyin {
             let t9Cells: [[(digit: String, main: String, sup: String)]] = [
-                [("1", isComposing ? "'分词" : "@#", "1"), ("2", "ABC", "2"), ("3", "DEF", "3")],
+                [("1", isComposing ? "'" : "@#", "1"), ("2", "ABC", "2"), ("3", "DEF", "3")],
                 [("4", "GHI", "4"), ("5", "JKL", "5"), ("6", "MNO", "6")],
                 [("7", "PQRS", "7"), ("8", "TUV", "8"), ("9", "WXYZ", "9")]
             ]
@@ -505,73 +561,73 @@ public final class ClickTypeCanvasView: UIView {
                 for c in 0..<3 {
                     let cell = t9Cells[r][c]
                     specs.append(KeySpec(
-                        id: "t9:\(cell.digit)", label: cell.main, sublabel: nil, superscript: cell.sup,
-                        frame: CGRect(x: colX[c + 1], y: rowY(r), width: colW[c + 1], height: keyH),
+                        id: "t9:\(cell.digit)", label: cell.main, systemIcon: nil, dualLang: nil, superscript: cell.sup, showMicBadge: false,
+                        frame: CGRect(x: colX[c + 1], y: rowY(r), width: colW[c + 1], height: keyH), cornerRadius: rCorner,
                         isFunctional: false, isPrimaryReturn: false, isDisabled: false
                     ))
                 }
             }
         } else {
-            // Stroke 5-key layout (`一 丨 丿 / 丶 ㄥ * / ， 。 ？`)
-            let strokeCells: [[(id: String, main: String, sub: String?)]] = [
-                [("stk:1", "一", "横"), ("stk:2", "丨", "竖"), ("stk:3", "丿", "撇")],
-                [("stk:4", "丶", "点捺"), ("stk:5", "ㄥ", "折"), ("stk:*", "＊", "通配")],
-                [("sym:，", "，", nil), ("sym:。", "。", nil), ("sym:？", "？", nil)]
+            // Pure Unicode CJK Stroke block primitives (U+31D0..U+31D5) — zero Chinese characters on keys
+            let strokeCells: [[(id: String, main: String)]] = [
+                [("stk:1", "㇐"), ("stk:2", "㇑"), ("stk:3", "㇒")],
+                [("stk:4", "㇔"), ("stk:5", "㇕"), ("stk:*", "＊")],
+                [("sym:，", "，"), ("sym:。", "。"), ("sym:？", "？")]
             ]
             for r in 0..<3 {
                 for c in 0..<3 {
                     let cell = strokeCells[r][c]
                     specs.append(KeySpec(
-                        id: cell.id, label: cell.main, sublabel: cell.sub, superscript: nil,
-                        frame: CGRect(x: colX[c + 1], y: rowY(r), width: colW[c + 1], height: keyH),
+                        id: cell.id, label: cell.main, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                        frame: CGRect(x: colX[c + 1], y: rowY(r), width: colW[c + 1], height: keyH), cornerRadius: rCorner,
                         isFunctional: false, isPrimaryReturn: false, isDisabled: false
                     ))
                 }
             }
         }
 
-        // Center Row 4: [123] [Space with mic hint] [中/英]
+        // Center Row 4: [123] [Clean Spacebar] [CN/EN]
         specs.append(KeySpec(
-            id: "fn:123", label: "123", sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[1], y: rowY(3), width: colW[1], height: keyH),
+            id: "fn:123", label: "123", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[1], y: rowY(3), width: colW[1], height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: false, isDisabled: false
         ))
-        let spaceText = isTrackingSpace && spaceDragged ? "◀ 光标 ▶" : "空格"
+        let spaceText = (isTrackingSpace && spaceDragged) ? "‹   ›" : ""
         specs.append(KeySpec(
-            id: "fn:space", label: spaceText, sublabel: nil, superscript: "🎙",
-            frame: CGRect(x: colX[2], y: rowY(3), width: colW[2], height: keyH),
+            id: "fn:space", label: spaceText, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: !(isTrackingSpace && spaceDragged),
+            frame: CGRect(x: colX[2], y: rowY(3), width: colW[2], height: keyH), cornerRadius: rCorner,
             isFunctional: false, isPrimaryReturn: false, isDisabled: false
         ))
         specs.append(KeySpec(
-            id: "fn:lang", label: "中/英", sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[3], y: rowY(3), width: colW[3], height: keyH),
+            id: "fn:lang", label: "", systemIcon: nil, dualLang: currentLanguagePairLabel(), superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[3], y: rowY(3), width: colW[3], height: keyH), cornerRadius: rCorner,
             isFunctional: false, isPrimaryReturn: false, isDisabled: false
         ))
 
-        // Right Column: Row 0 `⌫`, Row 1 `重输`, Row 2 `😊`, Row 3 `换行 / 确定`
+        // Right Column: Row 0 Delete, Row 1 Reset, Row 2 Emoji, Row 3 Return
         specs.append(KeySpec(
-            id: "fn:backspace", label: "⌫", sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[4], y: rowY(0), width: colW[4], height: keyH),
+            id: "fn:backspace", label: "", systemIcon: "delete.left", dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[4], y: rowY(0), width: colW[4], height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: false, isDisabled: false
         ))
         specs.append(KeySpec(
-            id: "fn:retype", label: "重输", sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[4], y: rowY(1), width: colW[4], height: keyH),
+            id: "fn:retype", label: "", systemIcon: "arrow.counterclockwise", dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[4], y: rowY(1), width: colW[4], height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: false, isDisabled: !isComposing
         ))
         specs.append(KeySpec(
-            id: "fn:emoji", label: "😊", sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[4], y: rowY(2), width: colW[4], height: keyH),
+            id: "fn:emoji", label: "", systemIcon: "face.smiling", dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[4], y: rowY(2), width: colW[4], height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: false, isDisabled: false
         ))
         specs.append(KeySpec(
-            id: "fn:return", label: enterLabel, sublabel: nil, superscript: nil,
-            frame: CGRect(x: colX[4], y: rowY(3), width: colW[4], height: keyH),
+            id: "fn:return", label: "", systemIcon: returnSymbol, dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: colX[4], y: rowY(3), width: colW[4], height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: true, isDisabled: false
         ))
     }
 
-    // 2. Handwriting Layout (`手写键盘` / `手写找字`)
+    // 2. Handwriting Layout (Zero Chinese on keys)
     private func buildHandwritingLayout(
         _ specs: inout [KeySpec],
         sidePad: CGFloat,
@@ -580,10 +636,10 @@ public final class ClickTypeCanvasView: UIView {
         vGap: CGFloat,
         keyH: CGFloat,
         rowY: (Int) -> CGFloat,
-        enterLabel: String
+        returnSymbol: String
     ) {
         let totalColsW = usableW - hGap * 4
-        let weights: [CGFloat] = [0.15, 0.23, 0.23, 0.23, 0.16]
+        let weights: [CGFloat] = [0.152, 0.232, 0.232, 0.232, 0.152]
         var colX: [CGFloat] = []
         var colW: [CGFloat] = []
         var cx = sidePad
@@ -593,40 +649,42 @@ public final class ClickTypeCanvasView: UIView {
             colW.append(cw)
             cx += cw + hGap
         }
+        let rCorner: CGFloat = 8.0
 
         let stripH = keyH * 3 + vGap * 2
         t9LeftCard.frame = CGRect(x: colX[0], y: rowY(0), width: colW[0], height: stripH)
         let padW = colW[1] + colW[2] + colW[3] + hGap * 2
         handwritingView.frame = CGRect(x: colX[1], y: rowY(0), width: padW, height: stripH)
 
-        specs.append(KeySpec(id: "fn:symbols", label: "符号", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[0], y: rowY(3), width: colW[0], height: keyH),
+        specs.append(KeySpec(id: "fn:symbols", label: "#+=", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[0], y: rowY(3), width: colW[0], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        specs.append(KeySpec(id: "fn:123", label: "123", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[1], y: rowY(3), width: colW[1], height: keyH),
+        specs.append(KeySpec(id: "fn:123", label: "123", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[1], y: rowY(3), width: colW[1], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        specs.append(KeySpec(id: "fn:space", label: "空格", sublabel: nil, superscript: "🎙",
-                             frame: CGRect(x: colX[2], y: rowY(3), width: colW[2], height: keyH),
+        let spaceText = (isTrackingSpace && spaceDragged) ? "‹   ›" : ""
+        specs.append(KeySpec(id: "fn:space", label: spaceText, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: !(isTrackingSpace && spaceDragged),
+                             frame: CGRect(x: colX[2], y: rowY(3), width: colW[2], height: keyH), cornerRadius: rCorner,
                              isFunctional: false, isPrimaryReturn: false, isDisabled: false))
-        specs.append(KeySpec(id: "fn:kbSelect", label: "键盘", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[3], y: rowY(3), width: colW[3], height: keyH),
+        specs.append(KeySpec(id: "fn:kbSelect", label: "", systemIcon: "keyboard", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[3], y: rowY(3), width: colW[3], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
 
-        specs.append(KeySpec(id: "fn:backspace", label: "⌫", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[4], y: rowY(0), width: colW[4], height: keyH),
+        specs.append(KeySpec(id: "fn:backspace", label: "", systemIcon: "delete.left", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[4], y: rowY(0), width: colW[4], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        specs.append(KeySpec(id: "fn:retype", label: "重写", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[4], y: rowY(1), width: colW[4], height: keyH),
+        specs.append(KeySpec(id: "fn:retype", label: "", systemIcon: "arrow.counterclockwise", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[4], y: rowY(1), width: colW[4], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: !hasHandwritingStrokes))
-        specs.append(KeySpec(id: "fn:emoji", label: "😊", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[4], y: rowY(2), width: colW[4], height: keyH),
+        specs.append(KeySpec(id: "fn:emoji", label: "", systemIcon: "face.smiling", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[4], y: rowY(2), width: colW[4], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        specs.append(KeySpec(id: "fn:return", label: enterLabel, sublabel: nil, superscript: nil,
-                             frame: CGRect(x: colX[4], y: rowY(3), width: colW[4], height: keyH),
+        specs.append(KeySpec(id: "fn:return", label: "", systemIcon: returnSymbol, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: colX[4], y: rowY(3), width: colW[4], height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: true, isDisabled: false))
     }
 
-    // 3. WeChat Spec 26-Key QWERTY Layout (`qwerty_26_pinyin`, `shuangpin`, `wubi`, `japanese`, `korean`, `european`, `EN`)
+    // 3. Apple-Precision Uniform-Pitch 26-Key QWERTY Layout (All 26 letters share identical width `keyW`, zero Chinese on keys)
     private func buildQwerty26Layout(
         _ specs: inout [KeySpec],
         w: CGFloat,
@@ -635,7 +693,7 @@ public final class ClickTypeCanvasView: UIView {
         hGap: CGFloat,
         keyH: CGFloat,
         rowY: (Int) -> CGFloat,
-        enterLabel: String
+        returnSymbol: String
     ) {
         let row1: [(String, String)] = [("q","1"),("w","2"),("e","3"),("r","4"),("t","5"),("y","6"),("u","7"),("i","8"),("o","9"),("p","0")]
         let row2: [(String, String)] = [("a","-"),("s","/"),("d",":"),("f",";"),("g","("),("h",")"),("j","~"),("k","“"),("l","”")]
@@ -643,76 +701,81 @@ public final class ClickTypeCanvasView: UIView {
 
         let isUpper = (shiftState != .off)
         let isKorean = (keyboardMode == .korean && !isEnglish)
+        let rCorner: CGFloat = 6.2
 
         func displayFor(_ key: String, sup: String) -> (main: String, topSup: String) {
             if isKorean, let ch = key.first, let pair = ClickTypeKoreanHangul.keyLabelMap[ch] {
                 return (isUpper ? pair.shifted : pair.normal, key.uppercased())
             }
-            let main = (isEnglish || keyboardMode == .european)
-                ? (isUpper ? key.uppercased() : key.lowercased())
-                : (isUpper ? key.uppercased() : key.uppercased())
-            // WeChat 26-key Chinese shows crisp uppercase keycaps Q..M; English shows uppercase when shifted, lowercase when unshifted
-            let finalMain: String
             if isEnglish || keyboardMode == .european || keyboardMode == .japanese {
-                finalMain = isUpper ? key.uppercased() : key.lowercased()
-            } else {
-                finalMain = main
+                return (isUpper ? key.uppercased() : key.lowercased(), sup)
             }
-            return (finalMain, sup)
+            return (key.uppercased(), sup)
         }
 
+        // Uniform keycap width `w1` across all 26 letter keys (Row 1, Row 2, Row 3)
+        let w1 = (usableW - 9 * hGap) / 10.0
+
         // Row 1 (10 keys)
-        let w1 = (usableW - 9 * hGap) / 10
         for (i, item) in row1.enumerated() {
             let (lbl, sup) = displayFor(item.0, sup: item.1)
             specs.append(KeySpec(
-                id: "alpha:\(item.0)", label: lbl, sublabel: nil, superscript: sup,
-                frame: CGRect(x: sidePad + CGFloat(i) * (w1 + hGap), y: rowY(0), width: w1, height: keyH),
+                id: "alpha:\(item.0)", label: lbl, systemIcon: nil, dualLang: nil, superscript: sup, showMicBadge: false,
+                frame: CGRect(x: sidePad + CGFloat(i) * (w1 + hGap), y: rowY(0), width: w1, height: keyH), cornerRadius: rCorner,
                 isFunctional: false, isPrimaryReturn: false, isDisabled: false
             ))
         }
 
-        // Row 2 (9 keys)
-        let inset2 = w1 * 0.5
-        let w2 = (usableW - inset2 * 2 - 8 * hGap) / 9
+        // Row 2 (9 keys, identical width `w1`, centered horizontally)
+        let row2TotalW = 9 * w1 + 8 * hGap
+        let x2Start = (w - row2TotalW) / 2.0
         for (i, item) in row2.enumerated() {
             let (lbl, sup) = displayFor(item.0, sup: item.1)
             specs.append(KeySpec(
-                id: "alpha:\(item.0)", label: lbl, sublabel: nil, superscript: sup,
-                frame: CGRect(x: sidePad + inset2 + CGFloat(i) * (w2 + hGap), y: rowY(1), width: w2, height: keyH),
+                id: "alpha:\(item.0)", label: lbl, systemIcon: nil, dualLang: nil, superscript: sup, showMicBadge: false,
+                frame: CGRect(x: x2Start + CGFloat(i) * (w1 + hGap), y: rowY(1), width: w1, height: keyH), cornerRadius: rCorner,
                 isFunctional: false, isPrimaryReturn: false, isDisabled: false
             ))
         }
 
-        // Row 3: Shift + 7 keys + Backspace
-        let fnW = max(40, w1 * 1.32)
-        let shiftLbl = (shiftState == .capsLock) ? "⇪" : "⇧"
+        // Row 3 (Shift + 7 centered keys of identical width `w1` + Backspace with protective outer thumb gap)
+        let row3MidW = 7 * w1 + 6 * hGap
+        let x3Start = (w - row3MidW) / 2.0
+        let maxFnW = max(36, x3Start - sidePad - hGap)
+        let fnW = min(maxFnW, max(42, w1 * 1.30))
+
+        let shiftIcon: String = {
+            switch shiftState {
+            case .off: return "shift"
+            case .oneShot: return "shift.fill"
+            case .capsLock: return "capslock.fill"
+            }
+        }()
         specs.append(KeySpec(
-            id: "fn:shift", label: shiftLbl, sublabel: nil, superscript: nil,
-            frame: CGRect(x: sidePad, y: rowY(2), width: fnW, height: keyH),
+            id: "fn:shift", label: "", systemIcon: shiftIcon, dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: sidePad, y: rowY(2), width: fnW, height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: shiftState != .off, isDisabled: false
         ))
-        let midW = usableW - fnW * 2 - hGap * 2
-        let w3 = (midW - 6 * hGap) / 7
-        let x3Start = sidePad + fnW + hGap
+
         for (i, item) in row3.enumerated() {
             let (lbl, sup) = displayFor(item.0, sup: item.1)
             specs.append(KeySpec(
-                id: "alpha:\(item.0)", label: lbl, sublabel: nil, superscript: sup,
-                frame: CGRect(x: x3Start + CGFloat(i) * (w3 + hGap), y: rowY(2), width: w3, height: keyH),
+                id: "alpha:\(item.0)", label: lbl, systemIcon: nil, dualLang: nil, superscript: sup, showMicBadge: false,
+                frame: CGRect(x: x3Start + CGFloat(i) * (w1 + hGap), y: rowY(2), width: w1, height: keyH), cornerRadius: rCorner,
                 isFunctional: false, isPrimaryReturn: false, isDisabled: false
             ))
         }
+
         specs.append(KeySpec(
-            id: "fn:backspace", label: "⌫", sublabel: nil, superscript: nil,
-            frame: CGRect(x: w - sidePad - fnW, y: rowY(2), width: fnW, height: keyH),
+            id: "fn:backspace", label: "", systemIcon: "delete.left", dualLang: nil, superscript: nil, showMicBadge: false,
+            frame: CGRect(x: w - sidePad - fnW, y: rowY(2), width: fnW, height: keyH), cornerRadius: rCorner,
             isFunctional: true, isPrimaryReturn: false, isDisabled: false
         ))
 
-        // Row 4: WeChat Spec [123 (0.125)] [😊/🌐 (0.11)] [, / ， sup 。 (0.10)] [Space (0.33)] [中/英 (0.125)] [换行/确定 (0.21)]
+        // Row 4: Spacious Spacebar + Monochrome SF Symbols + Dual-Weight CN/EN (Zero Chinese on keys)
         let weights: [CGFloat] = needsGlobeKey
-            ? [0.115, 0.095, 0.095, 0.090, 0.285, 0.115, 0.205]
-            : [0.125, 0.110, 0.100, 0.330, 0.125, 0.210]
+            ? [0.115, 0.095, 0.095, 0.088, 0.312, 0.115, 0.180]
+            : [0.125, 0.105, 0.095, 0.365, 0.125, 0.185]
         let gapsCount = CGFloat(weights.count - 1)
         let netW = usableW - gapsCount * hGap
         var curX = sidePad
@@ -725,59 +788,43 @@ public final class ClickTypeCanvasView: UIView {
         }
 
         var wi = 0
-        specs.append(KeySpec(id: "fn:123", label: "123", sublabel: nil, superscript: nil,
-                             frame: nextFrame(wi), isFunctional: true, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "fn:123", label: "123", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: false, isDisabled: false))
         wi += 1
 
         if needsGlobeKey {
-            specs.append(KeySpec(id: "fn:globe", label: "🌐", sublabel: nil, superscript: nil,
-                                 frame: nextFrame(wi), isFunctional: true, isPrimaryReturn: false, isDisabled: false))
+            specs.append(KeySpec(id: "fn:globe", label: "", systemIcon: "globe", dualLang: nil, superscript: nil, showMicBadge: false,
+                                 frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: false, isDisabled: false))
             wi += 1
         }
 
-        specs.append(KeySpec(id: "fn:emoji", label: "😊", sublabel: nil, superscript: nil,
-                             frame: nextFrame(wi), isFunctional: true, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "fn:emoji", label: "", systemIcon: "face.smiling", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: false, isDisabled: false))
         wi += 1
 
         let commaMain = (isEnglish || keyboardMode == .european) ? "," : "，"
         let commaSup = (isEnglish || keyboardMode == .european) ? "." : "。"
-        specs.append(KeySpec(id: "sym:\(commaMain)", label: commaMain, sublabel: nil, superscript: commaSup,
-                             frame: nextFrame(wi), isFunctional: false, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "sym:\(commaMain)", label: commaMain, systemIcon: nil, dualLang: nil, superscript: commaSup, showMicBadge: false,
+                             frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: false, isPrimaryReturn: false, isDisabled: false))
         wi += 1
 
         let spaceText: String = {
-            if isTrackingSpace && spaceDragged { return "◀ 滑动移动光标 ▶" }
-            if isEnglish { return "English" }
-            switch keyboardMode {
-            case .shuangpin: return "双拼 · 空格"
-            case .wubi: return "五笔 · 空格"
-            case .japanese: return "日本語 · 空白"
-            case .korean: return "한국어 · 간격"
-            case .european: return "ÀÜÑ · Espace"
-            default: return "空格"
-            }
+            if isTrackingSpace && spaceDragged { return "‹     ›" }
+            return isEnglish ? "EN" : ""
         }()
-        specs.append(KeySpec(id: "fn:space", label: spaceText, sublabel: nil, superscript: "🎙",
-                             frame: nextFrame(wi), isFunctional: false, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "fn:space", label: spaceText, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: !(isTrackingSpace && spaceDragged),
+                             frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: false, isPrimaryReturn: false, isDisabled: false))
         wi += 1
 
-        let langText: String = {
-            switch keyboardMode {
-            case .japanese: return isEnglish ? "あ/EN" : "あ/英"
-            case .korean: return isEnglish ? "한/EN" : "한/英"
-            case .european: return "ÀÜ/EN"
-            default: return isEnglish ? "中/EN" : "中/英"
-            }
-        }()
-        specs.append(KeySpec(id: "fn:lang", label: langText, sublabel: nil, superscript: nil,
-                             frame: nextFrame(wi), isFunctional: false, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "fn:lang", label: "", systemIcon: nil, dualLang: currentLanguagePairLabel(), superscript: nil, showMicBadge: false,
+                             frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: false, isPrimaryReturn: false, isDisabled: false))
         wi += 1
 
-        specs.append(KeySpec(id: "fn:return", label: enterLabel, sublabel: nil, superscript: nil,
-                             frame: nextFrame(wi), isFunctional: true, isPrimaryReturn: true, isDisabled: false))
+        specs.append(KeySpec(id: "fn:return", label: "", systemIcon: returnSymbol, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextFrame(wi), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: true, isDisabled: false))
     }
 
-    // 4. Numbers & Punctuation Layer (`123` / `#+=`)
+    // 4. Numbers & Punctuation Layer (`123` / `#+=`, uniform pitch + proportional Row 4, zero Chinese on keys)
     private func buildNumbersLayer(
         _ specs: inout [KeySpec],
         w: CGFloat,
@@ -787,7 +834,7 @@ public final class ClickTypeCanvasView: UIView {
         keyH: CGFloat,
         rowY: (Int) -> CGFloat,
         more: Bool,
-        enterLabel: String
+        returnSymbol: String
     ) {
         let r1 = more ? ["【","】","｛","｝","#","%","^","*","+","="] : ["1","2","3","4","5","6","7","8","9","0"]
         let r2 = more ? ["_","\\","|","～","<",">","€","£","¥","•"]
@@ -797,81 +844,86 @@ public final class ClickTypeCanvasView: UIView {
                       : (isEnglish ? [".",",","?","!","'","#","*"]
                                    : ["。","，","、","？","！","…","·"])
 
-        let w10 = (usableW - 9 * hGap) / 10
+        let rCorner: CGFloat = 6.2
+        let w10 = (usableW - 9 * hGap) / 10.0
+
         for (i, s) in r1.enumerated() {
-            specs.append(KeySpec(id: "sym:\(s)", label: s, sublabel: nil, superscript: nil,
-                                 frame: CGRect(x: sidePad + CGFloat(i) * (w10 + hGap), y: rowY(0), width: w10, height: keyH),
+            specs.append(KeySpec(id: "sym:\(s)", label: s, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                                 frame: CGRect(x: sidePad + CGFloat(i) * (w10 + hGap), y: rowY(0), width: w10, height: keyH), cornerRadius: rCorner,
                                  isFunctional: false, isPrimaryReturn: false, isDisabled: false))
         }
         for (i, s) in r2.enumerated() {
-            specs.append(KeySpec(id: "sym:\(s)", label: s, sublabel: nil, superscript: nil,
-                                 frame: CGRect(x: sidePad + CGFloat(i) * (w10 + hGap), y: rowY(1), width: w10, height: keyH),
+            specs.append(KeySpec(id: "sym:\(s)", label: s, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                                 frame: CGRect(x: sidePad + CGFloat(i) * (w10 + hGap), y: rowY(1), width: w10, height: keyH), cornerRadius: rCorner,
                                  isFunctional: false, isPrimaryReturn: false, isDisabled: false))
         }
 
-        let fnW = max(42, w10 * 1.32)
-        specs.append(KeySpec(id: "fn:moreSym", label: more ? "123" : "#+=", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: sidePad, y: rowY(2), width: fnW, height: keyH),
+        let row3MidW = 7 * w10 + 6 * hGap
+        let x3Start = (w - row3MidW) / 2.0
+        let maxFnW = max(38, x3Start - sidePad - hGap)
+        let fnW = min(maxFnW, max(42, w10 * 1.30))
+
+        specs.append(KeySpec(id: "fn:moreSym", label: more ? "123" : "#+=", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: sidePad, y: rowY(2), width: fnW, height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        let midW = usableW - fnW * 2 - hGap * 2
-        let w7 = (midW - 6 * hGap) / 7
-        let x3Start = sidePad + fnW + hGap
+
         for (i, s) in r3.enumerated() {
-            specs.append(KeySpec(id: "sym:\(s)", label: s, sublabel: nil, superscript: nil,
-                                 frame: CGRect(x: x3Start + CGFloat(i) * (w7 + hGap), y: rowY(2), width: w7, height: keyH),
+            specs.append(KeySpec(id: "sym:\(s)", label: s, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                                 frame: CGRect(x: x3Start + CGFloat(i) * (w10 + hGap), y: rowY(2), width: w10, height: keyH), cornerRadius: rCorner,
                                  isFunctional: false, isPrimaryReturn: false, isDisabled: false))
         }
-        specs.append(KeySpec(id: "fn:backspace", label: "⌫", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: w - sidePad - fnW, y: rowY(2), width: fnW, height: keyH),
+
+        specs.append(KeySpec(id: "fn:backspace", label: "", systemIcon: "delete.left", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: CGRect(x: w - sidePad - fnW, y: rowY(2), width: fnW, height: keyH), cornerRadius: rCorner,
                              isFunctional: true, isPrimaryReturn: false, isDisabled: false))
 
-        // Row 4: [返回] [更多符号] [空格] [换行]
-        let wBack: CGFloat = 56
-        let wSym: CGFloat = 58
-        let wRet: CGFloat = 72
-        let wSp = max(60, usableW - wBack - wSym - wRet - hGap * 3)
+        // Row 4 Proportional: [ABC] [Grid Symbols] [Space] [Return]
+        let weights: [CGFloat] = [0.145, 0.115, 0.555, 0.185]
+        let netW = usableW - 3 * hGap
         var cx = sidePad
-        specs.append(KeySpec(id: "fn:123", label: "返回", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: cx, y: rowY(3), width: wBack, height: keyH),
-                             isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        cx += wBack + hGap
-        specs.append(KeySpec(id: "fn:symbols", label: "更多", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: cx, y: rowY(3), width: wSym, height: keyH),
-                             isFunctional: true, isPrimaryReturn: false, isDisabled: false))
-        cx += wSym + hGap
-        specs.append(KeySpec(id: "fn:space", label: "空格", sublabel: nil, superscript: nil,
-                             frame: CGRect(x: cx, y: rowY(3), width: wSp, height: keyH),
-                             isFunctional: false, isPrimaryReturn: false, isDisabled: false))
-        cx += wSp + hGap
-        specs.append(KeySpec(id: "fn:return", label: enterLabel, sublabel: nil, superscript: nil,
-                             frame: CGRect(x: cx, y: rowY(3), width: wRet, height: keyH),
-                             isFunctional: true, isPrimaryReturn: true, isDisabled: false))
+        func nextNumFrame(_ idx: Int) -> CGRect {
+            let kw = netW * weights[idx]
+            let f = CGRect(x: cx, y: rowY(3), width: kw, height: keyH)
+            cx += kw + hGap
+            return f
+        }
+
+        specs.append(KeySpec(id: "fn:123", label: "ABC", systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextNumFrame(0), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "fn:symbols", label: "", systemIcon: "square.grid.2x2", dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextNumFrame(1), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: false, isDisabled: false))
+        let spaceText = (isTrackingSpace && spaceDragged) ? "‹     ›" : ""
+        specs.append(KeySpec(id: "fn:space", label: spaceText, systemIcon: nil, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextNumFrame(2), cornerRadius: rCorner, isFunctional: false, isPrimaryReturn: false, isDisabled: false))
+        specs.append(KeySpec(id: "fn:return", label: "", systemIcon: returnSymbol, dualLang: nil, superscript: nil, showMicBadge: false,
+                             frame: nextNumFrame(3), cornerRadius: rCorner, isFunctional: true, isPrimaryReturn: true, isDisabled: false))
     }
 
-    // MARK: - CoreGraphics Crisp 60fps Keycap Rendering
+    // MARK: - CoreGraphics + SF Symbols Crisp 60fps Keycap Rendering
     public override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         ctx.setFillColor(ClickTypePalette.keyboardBackground(dark: isDark).cgColor)
         ctx.fill(bounds)
 
         let mutedColor = ClickTypePalette.mutedForeground(dark: isDark)
+        let borderColor = ClickTypePalette.keyBorder(dark: isDark)
 
         for spec in keySpecs {
             let isPressed = (spec.id == activeKeyID && !spec.isDisabled)
-            let drawFrame = isPressed ? spec.frame.insetBy(dx: 0.8, dy: 0.8) : spec.frame
-            let path = UIBezierPath(roundedRect: drawFrame, cornerRadius: 6.5)
+            let drawFrame = isPressed ? spec.frame.insetBy(dx: 0.7, dy: 0.7) : spec.frame
+            let path = UIBezierPath(roundedRect: drawFrame, cornerRadius: spec.cornerRadius)
 
             ctx.saveGState()
             ctx.setShadow(
-                offset: CGSize(width: 0, height: 1),
+                offset: CGSize(width: 0, height: 1.0),
                 blur: 0,
-                color: UIColor(white: 0, alpha: isDark ? 0.45 : 0.16).cgColor
+                color: UIColor(white: 0, alpha: isDark ? 0.48 : 0.17).cgColor
             )
             let fill: UIColor = {
                 if spec.isPrimaryReturn {
                     return ClickTypePalette.returnKeyBackground(dark: isDark)
                 } else if spec.isFunctional {
-                    return ClickTypePalette.funcKeyBackground(dark: isDark)
+                    return isPressed ? ClickTypePalette.letterKeyBackground(dark: isDark) : ClickTypePalette.funcKeyBackground(dark: isDark)
                 } else if isPressed {
                     return ClickTypePalette.funcKeyBackground(dark: isDark)
                 } else {
@@ -882,30 +934,13 @@ public final class ClickTypeCanvasView: UIView {
             path.fill()
             ctx.restoreGState()
 
-            // Superscript (top-right on 26-key, top-left digit on T9, subtle mic on space)
-            if let sup = spec.superscript, !sup.isEmpty {
-                let isT9Cell = spec.id.hasPrefix("t9:")
-                let supFont = UIFont.systemFont(ofSize: spec.id == "fn:space" ? 10 : 9.5, weight: .regular)
-                let supAttrs: [NSAttributedString.Key: Any] = [
-                    .font: supFont,
-                    .foregroundColor: mutedColor
-                ]
-                let supSize = (sup as NSString).size(withAttributes: supAttrs)
-                let supPt: CGPoint
-                if isT9Cell {
-                    supPt = CGPoint(x: drawFrame.minX + 5, y: drawFrame.minY + 3)
-                } else if spec.id == "fn:space" {
-                    supPt = CGPoint(x: drawFrame.maxX - supSize.width - 6, y: drawFrame.midY - supSize.height / 2)
-                } else {
-                    supPt = CGPoint(x: drawFrame.maxX - supSize.width - 3.5, y: drawFrame.minY + 2)
-                }
-                (sup as NSString).draw(at: supPt, withAttributes: supAttrs)
-            }
+            ctx.setStrokeColor(borderColor.cgColor)
+            ctx.setLineWidth(0.5)
+            path.stroke()
 
-            // Main Label
             let fg: UIColor = {
                 if spec.isDisabled {
-                    return mutedColor.withAlphaComponent(0.45)
+                    return mutedColor.withAlphaComponent(0.40)
                 } else if spec.isPrimaryReturn {
                     return ClickTypePalette.returnKeyForeground(dark: isDark)
                 } else if spec.id == "fn:space" {
@@ -915,55 +950,114 @@ public final class ClickTypeCanvasView: UIView {
                 }
             }()
 
+            // 1. Subtle monochrome mic hint on spacebar (zero colorful emoji)
+            if spec.showMicBadge {
+                let micCfg = UIImage.SymbolConfiguration(pointSize: 10.5, weight: .medium)
+                if let micImg = UIImage(systemName: "mic", withConfiguration: micCfg)?
+                    .withTintColor(mutedColor.withAlphaComponent(0.42), renderingMode: .alwaysOriginal) {
+                    let mSz = micImg.size
+                    let mPt = CGPoint(x: drawFrame.maxX - mSz.width - 7, y: drawFrame.midY - mSz.height / 2)
+                    micImg.draw(at: mPt)
+                }
+            }
+
+            // 2. Superscript (top-right on 26-key, top-left digit on T9)
+            if let sup = spec.superscript, !sup.isEmpty {
+                let isT9Cell = spec.id.hasPrefix("t9:")
+                let supFont = isT9Cell
+                    ? UIFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+                    : UIFont.systemFont(ofSize: 9.2, weight: .regular)
+                let supAttrs: [NSAttributedString.Key: Any] = [
+                    .font: supFont,
+                    .foregroundColor: mutedColor.withAlphaComponent(isT9Cell ? 0.85 : 0.78)
+                ]
+                let supSize = (sup as NSString).size(withAttributes: supAttrs)
+                let supPt = isT9Cell
+                    ? CGPoint(x: drawFrame.minX + 6.0, y: drawFrame.minY + 4.0)
+                    : CGPoint(x: drawFrame.maxX - supSize.width - 3.5, y: drawFrame.minY + 2.5)
+                (sup as NSString).draw(at: supPt, withAttributes: supAttrs)
+            }
+
+            // 3. Vector SF Symbol Icon Key
+            if let iconName = spec.systemIcon {
+                let actualName = (iconName == "delete.left" && isPressed) ? "delete.left.fill" : iconName
+                let ptSize: CGFloat = (spec.id == "fn:backspace" || spec.id == "fn:shift") ? 17.0 : 15.5
+                let cfg = UIImage.SymbolConfiguration(pointSize: ptSize, weight: spec.isPrimaryReturn ? .semibold : .medium)
+                if let img = UIImage(systemName: actualName, withConfiguration: cfg)?
+                    .withTintColor(fg, renderingMode: .alwaysOriginal) {
+                    let sz = img.size
+                    img.draw(at: CGPoint(x: drawFrame.midX - sz.width / 2, y: drawFrame.midY - sz.height / 2))
+                }
+                continue
+            }
+
+            // 4. Dual-Weight Language Indicator (`CN/EN`, `EN/CN`, `JA/EN`, `KO/EN`, `EU/EN`)
+            if let pair = spec.dualLang {
+                let attr = NSMutableAttributedString(
+                    string: pair.active,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
+                        .foregroundColor: fg
+                    ]
+                )
+                attr.append(NSAttributedString(
+                    string: pair.inactive,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 11.0, weight: .regular),
+                        .foregroundColor: mutedColor
+                    ]
+                ))
+                let sz = attr.size()
+                attr.draw(at: CGPoint(x: drawFrame.midX - sz.width / 2, y: drawFrame.midY - sz.height / 2))
+                continue
+            }
+
+            // 5. Standard Crisp Typographic Key Label
+            guard !spec.label.isEmpty else { continue }
             let fontSize: CGFloat = {
-                if spec.id.hasPrefix("alpha:") { return 18.5 }
-                if spec.id.hasPrefix("t9:") { return 15.5 }
-                if spec.id.hasPrefix("stk:") { return 18 }
-                if spec.isFunctional || spec.id == "fn:space" || spec.id == "fn:lang" { return 13.5 }
-                return 16.5
+                if spec.id.hasPrefix("alpha:") { return (isEnglish || keyboardMode == .european || keyboardMode == .japanese) && shiftState == .off ? 21.5 : 19.5 }
+                if spec.id.hasPrefix("t9:") { return 16.5 }
+                if spec.id.hasPrefix("stk:") { return 20.0 }
+                if spec.isFunctional || spec.id == "fn:space" { return 13.5 }
+                return 17.5
             }()
-            let weight: UIFont.Weight = (spec.isPrimaryReturn || spec.id.hasPrefix("t9:")) ? .medium : .regular
+            let weight: UIFont.Weight = {
+                if spec.isPrimaryReturn || spec.id.hasPrefix("t9:") { return .medium }
+                if spec.isFunctional { return .medium }
+                return .regular
+            }()
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: fontSize, weight: weight),
                 .foregroundColor: fg
             ]
             let size = (spec.label as NSString).size(withAttributes: attrs)
-            let yOffset: CGFloat = (spec.sublabel != nil) ? -5 : (spec.superscript != nil && spec.id.hasPrefix("alpha:") ? 2 : 0)
+            let yOffset: CGFloat = (spec.superscript != nil && spec.id.hasPrefix("alpha:")) ? 2.2 : (spec.id.hasPrefix("t9:") ? 1.5 : 0)
             let textPt = CGPoint(
                 x: drawFrame.midX - size.width / 2,
                 y: drawFrame.midY - size.height / 2 + yOffset
             )
             (spec.label as NSString).draw(at: textPt, withAttributes: attrs)
-
-            if let sub = spec.sublabel {
-                let subAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 9.5, weight: .regular),
-                    .foregroundColor: mutedColor
-                ]
-                let subSize = (sub as NSString).size(withAttributes: subAttrs)
-                let subPt = CGPoint(x: drawFrame.midX - subSize.width / 2, y: drawFrame.maxY - subSize.height - 3)
-                (sub as NSString).draw(at: subPt, withAttributes: subAttrs)
-            }
         }
     }
 
-    // MARK: - Touch Handling (Popout Bubble + Swipe-Down Superscript + Long-Press Space Voice + Safe Backspace)
+    // MARK: - Touch Handling (Unclipped Bubble + Voronoi Hit-Testing + 2-Thumb Rollover + Rigid Haptics)
     private func showMagnifier(for spec: KeySpec, text: String) {
         bubbleHideWorkItem?.cancel()
         mountBubbleToHost()
         let host = calloutBubble.superview ?? self
         let frameInHost = self.convert(spec.frame, to: host)
-        let bw = max(46, frameInHost.width + 12)
-        let bh: CGFloat = 52
+        let bw = max(46, frameInHost.width + 14)
+        let bh: CGFloat = 48
         let bx = max(4, min(host.bounds.width - bw - 4, frameInHost.midX - bw / 2))
-        let by = frameInHost.minY - bh - 4
+        // Clamp `by >= 2` so Row 0 (`Q..P`) magnifier bubble is never clipped above `UIInputViewController` root bounds
+        let by = max(2, frameInHost.minY - bh - 3)
         calloutBubble.text = text
         calloutBubble.frame = CGRect(x: bx, y: by, width: bw, height: bh)
         calloutBubble.isHidden = false
         host.bringSubviewToFront(calloutBubble)
     }
 
-    private func hideMagnifierAfterDelay(_ delay: TimeInterval = 0.08) {
+    private func hideMagnifierAfterDelay(_ delay: TimeInterval = 0.07) {
         bubbleHideWorkItem?.cancel()
         if delay <= 0 {
             calloutBubble.isHidden = true
@@ -977,22 +1071,39 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard drawerContainer.isHidden, let t = touches.first else { return }
-        let pt = t.location(in: self)
-        // Ignore touches landing inside T9 left scroll card or Handwriting pad
+        guard drawerContainer.isHidden else { return }
+        // Pick the newly arrived touch
+        guard let newTouch = touches.first else { return }
+        let pt = newTouch.location(in: self)
+
         if !t9LeftCard.isHidden && t9LeftCard.frame.contains(pt) { return }
         if !handwritingView.isHidden && handwritingView.frame.contains(pt) { return }
 
+        // N-Key Rollover: if previous thumb is still down on a regular character/symbol key, commit it immediately!
+        if let existingTouch = activeTouch, existingTouch !== newTouch {
+            if isTrackingSpace || touchBeganKeyID == "fn:backspace" {
+                return
+            }
+            let prevPt = existingTouch.location(in: self)
+            commitTouchRelease(at: prevPt)
+        }
+
         guard let spec = hitTestKey(at: pt), !spec.isDisabled else { return }
 
+        activeTouch = newTouch
         activeKeyID = spec.id
         touchBeganKeyID = spec.id
         touchStartPt = pt
         isSwipingSuperscript = false
         didTriggerLongPress = false
 
-        if ClickTypePreferences.shared.hapticEnabled {
-            haptic.impactOccurred()
+        // Crisp differentiated rigid haptic pulse
+        if spec.isPrimaryReturn {
+            ClickTypeHaptics.shared.commitTap()
+        } else if spec.isFunctional || spec.id == "fn:lang" {
+            ClickTypeHaptics.shared.functionTap()
+        } else {
+            ClickTypeHaptics.shared.keyTap()
         }
 
         if spec.id.hasPrefix("alpha:") || (spec.id.hasPrefix("sym:") && spec.frame.minY < bounds.height * 0.72) {
@@ -1010,9 +1121,7 @@ public final class ClickTypeCanvasView: UIView {
             startLongPressTimer { [weak self] in
                 guard let self, self.isTrackingSpace, !self.spaceDragged else { return }
                 self.didTriggerLongPress = true
-                if ClickTypePreferences.shared.hapticEnabled {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                }
+                ClickTypeHaptics.shared.commitTap()
                 self.resetTouchState()
                 self.onKeyAction?(.longPressVoice)
             }
@@ -1020,16 +1129,17 @@ public final class ClickTypeCanvasView: UIView {
             startLongPressTimer { [weak self] in
                 guard let self, let curID = self.activeKeyID,
                       let curSpec = self.keySpecs.first(where: { $0.id == curID }) else { return }
-                // Long press on letter commits superscript or primary accented variant
                 if (self.keyboardMode == .european || self.isEnglish),
                    let ch = curID.dropFirst(6).first,
                    let acc = ClickTypeEuropeanAccents.variants[ch]?.first {
                     let out = (self.shiftState != .off) ? acc.uppercased() : acc
                     self.didTriggerLongPress = true
+                    ClickTypeHaptics.shared.commitTap()
                     self.showMagnifier(for: curSpec, text: out)
                     self.onKeyAction?(.symbol(out, autoReturnPrimary: false))
                 } else if let sup = curSpec.superscript, !sup.isEmpty {
                     self.didTriggerLongPress = true
+                    ClickTypeHaptics.shared.commitTap()
                     self.showMagnifier(for: curSpec, text: sup)
                     self.onKeyAction?(.symbol(sup, autoReturnPrimary: false))
                 }
@@ -1039,8 +1149,11 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard drawerContainer.isHidden, let t = touches.first, touchBeganKeyID != nil else { return }
-        let pt = t.location(in: self)
+        guard drawerContainer.isHidden,
+              let curTouch = activeTouch,
+              touches.contains(curTouch),
+              touchBeganKeyID != nil else { return }
+        let pt = curTouch.location(in: self)
 
         if touchBeganKeyID == "fn:backspace" {
             return
@@ -1050,6 +1163,7 @@ public final class ClickTypeCanvasView: UIView {
             if !spaceDragged && abs(pt.x - spaceStartX) >= 7 {
                 spaceDragged = true
                 stopLongPressTimer()
+                ClickTypeHaptics.shared.selectionTick()
                 rebuildKeySpec()
                 setNeedsDisplay()
             }
@@ -1057,6 +1171,7 @@ public final class ClickTypeCanvasView: UIView {
                 let stepPx: CGFloat = 9.0
                 let steps = Int((pt.x - spaceLastStepX) / stepPx)
                 if steps != 0 {
+                    ClickTypeHaptics.shared.selectionTick()
                     onKeyAction?(.moveCursor(offset: steps))
                     spaceLastStepX += CGFloat(steps) * stepPx
                 }
@@ -1066,27 +1181,28 @@ public final class ClickTypeCanvasView: UIView {
 
         if didTriggerLongPress { return }
 
-        // Detect swipe-down (`dy >= 18pt`) for superscript symbol input on 26-key letters & comma key
+        // Swipe-down (`dy >= 17pt`) for superscript symbol input on 26-key letters & comma key
         if let curID = activeKeyID,
            let curSpec = keySpecs.first(where: { $0.id == curID }),
            let sup = curSpec.superscript, !sup.isEmpty,
            (curID.hasPrefix("alpha:") || curID.hasPrefix("sym:")) {
             let dy = pt.y - touchStartPt.y
             let dx = abs(pt.x - touchStartPt.x)
-            if dy >= 18 && dy > dx {
+            if dy >= 17 && dy > dx {
                 if !isSwipingSuperscript {
                     isSwipingSuperscript = true
                     stopLongPressTimer()
+                    ClickTypeHaptics.shared.selectionTick()
                     showMagnifier(for: curSpec, text: sup)
                 }
                 return
-            } else if isSwipingSuperscript && dy < 12 {
+            } else if isSwipingSuperscript && dy < 11 {
                 isSwipingSuperscript = false
                 showMagnifier(for: curSpec, text: curSpec.label)
             }
         }
 
-        // Smoothly follow finger if sliding horizontally onto an adjacent key
+        // Follow finger smoothly when sliding onto an adjacent key
         if !isSwipingSuperscript, let hovered = hitTestKey(at: pt), !hovered.isDisabled, hovered.id != activeKeyID, hovered.id != "fn:backspace" {
             activeKeyID = hovered.id
             touchStartPt = pt
@@ -1101,11 +1217,17 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let curTouch = activeTouch, touches.contains(curTouch) else { return }
+        let pt = curTouch.location(in: self)
+        commitTouchRelease(at: pt)
+    }
+
+    private func commitTouchRelease(at pt: CGPoint) {
         stopBackspaceRepeat()
         stopLongPressTimer()
-        hideMagnifierAfterDelay(0.08)
+        hideMagnifierAfterDelay(0.065)
 
-        guard drawerContainer.isHidden, let t = touches.first, let beganID = touchBeganKeyID else {
+        guard drawerContainer.isHidden, let beganID = touchBeganKeyID else {
             resetTouchState()
             return
         }
@@ -1124,7 +1246,6 @@ public final class ClickTypeCanvasView: UIView {
             return
         }
 
-        let pt = t.location(in: self)
         let swipedSup = isSwipingSuperscript
         let currentActiveID = activeKeyID
         let spec = (swipedSup ? nil : hitTestKey(at: pt))
@@ -1139,10 +1260,10 @@ public final class ClickTypeCanvasView: UIView {
         }
 
         if spec.id.hasPrefix("alpha:"), let ch = spec.id.dropFirst(6).first {
-            let sidePad: CGFloat = 5
-            let alphaPlaneH = max(1, bounds.height * 0.73)
+            let sidePad: CGFloat = 3.5
+            let alphaPlaneH = max(1, bounds.height * 0.74)
             let normX = Float(max(0, min(1, (pt.x - sidePad) / max(1, bounds.width - sidePad * 2))))
-            let normY = Float(max(0, min(1, (pt.y - 5) / alphaPlaneH)))
+            let normY = Float(max(0, min(1, (pt.y - 6) / alphaPlaneH)))
             let keyW = Float(spec.frame.width / max(1, bounds.width - sidePad * 2))
             onKeyAction?(.letter(ch, normX: normX, normY: normY, keyW: keyW, keyH: 0.333))
         } else if spec.id.hasPrefix("t9:"), let d = spec.id.dropFirst(3).first {
@@ -1151,9 +1272,9 @@ public final class ClickTypeCanvasView: UIView {
             onKeyAction?(.strokeKey(s))
         } else if spec.id.hasPrefix("sym:") {
             let sym = String(spec.id.dropFirst(4))
-            let isDigit = sym.count == 1 && ("0"..."9").contains(sym)
             let isPrimaryLayer = (layerMode == .primary)
-            onKeyAction?(.symbol(sym, autoReturnPrimary: !isDigit && !isPrimaryLayer))
+            let shouldAutoReturn = !isPrimaryLayer && Self.sentenceAutoReturnSymbols.contains(sym)
+            onKeyAction?(.symbol(sym, autoReturnPrimary: shouldAutoReturn))
         } else {
             switch spec.id {
             case "fn:shift": onKeyAction?(.shift)
@@ -1172,6 +1293,9 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let curTouch = activeTouch, !touches.contains(curTouch) {
+            return
+        }
         stopBackspaceRepeat()
         stopLongPressTimer()
         hideMagnifierAfterDelay(0)
@@ -1179,6 +1303,7 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     private func resetTouchState() {
+        activeTouch = nil
         activeKeyID = nil
         touchBeganKeyID = nil
         isSwipingSuperscript = false
@@ -1189,16 +1314,29 @@ public final class ClickTypeCanvasView: UIView {
         setNeedsDisplay()
     }
 
+    /// 无死区按键命中检测：优先精确框体（含 3pt 容差），未命中时通过 Voronoi 最近邻回退（彻底消除 A / L 侧边距与键缝漏触）
     private func hitTestKey(at pt: CGPoint) -> KeySpec? {
-        if let exact = keySpecs.first(where: { $0.frame.insetBy(dx: -2.5, dy: -3.0).contains(pt) }) {
+        guard bounds.insetBy(dx: -4, dy: -4).contains(pt) else { return nil }
+        if let exact = keySpecs.first(where: { $0.frame.insetBy(dx: -3.0, dy: -3.5).contains(pt) }) {
             return exact
         }
-        return nil
+        var best: KeySpec?
+        var bestDistSq: CGFloat = .greatestFiniteMagnitude
+        for spec in keySpecs where !spec.isDisabled {
+            let dx = max(0, max(spec.frame.minX - pt.x, pt.x - spec.frame.maxX))
+            let dy = max(0, max(spec.frame.minY - pt.y, pt.y - spec.frame.maxY))
+            let d2 = dx * dx + dy * dy
+            if d2 < bestDistSq && d2 <= 28.0 * 28.0 {
+                bestDistSq = d2
+                best = spec
+            }
+        }
+        return best
     }
 
     private func startLongPressTimer(_ block: @escaping () -> Void) {
         stopLongPressTimer()
-        longPressTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { _ in
+        longPressTimer = Timer.scheduledTimer(withTimeInterval: 0.40, repeats: false) { _ in
             Task { @MainActor in block() }
         }
     }
@@ -1219,13 +1357,13 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     private func scheduleNextBackspaceTick() {
-        let interval: TimeInterval = backspaceTicks > 10 ? 0.032 : 0.060
+        let interval: TimeInterval = backspaceTicks > 10 ? 0.032 : 0.058
         backspaceRepeatTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.backspaceTicks += 1
-                if ClickTypePreferences.shared.hapticEnabled && self.backspaceTicks % 3 == 0 {
-                    self.haptic.impactOccurred(intensity: 0.55)
+                if self.backspaceTicks % 2 == 0 {
+                    ClickTypeHaptics.shared.repeatDeleteTick()
                 }
                 self.onKeyAction?(.backspace)
                 self.scheduleNextBackspaceTick()
@@ -1242,7 +1380,7 @@ public final class ClickTypeCanvasView: UIView {
     }
 }
 
-// MARK: - 60fps Smooth Handwriting Ink Pad (`手写键盘`)
+// MARK: - 60fps Smooth Handwriting Ink Pad
 @MainActor
 private final class HandwritingPadCanvas: UIView {
     var onStrokesUpdated: (([[CGPoint]]) -> Void)?
@@ -1283,7 +1421,6 @@ private final class HandwritingPadCanvas: UIView {
         ctx.setFillColor(bg.cgColor)
         ctx.fill(bounds)
 
-        // Subtle Mi-zi-ge / cross guide
         let guideColor = ClickTypePalette.divider(dark: isDark)
         ctx.saveGState()
         ctx.setStrokeColor(guideColor.cgColor)
@@ -1297,16 +1434,14 @@ private final class HandwritingPadCanvas: UIView {
         ctx.restoreGState()
 
         if strokes.isEmpty && currentStroke.isEmpty {
-            let hint = showLookupHint ? "手写找字 · 候选附带拼音读音" : "在此区域手写汉字"
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 13, weight: .regular),
-                .foregroundColor: ClickTypePalette.mutedForeground(dark: isDark).withAlphaComponent(0.6)
-            ]
-            let sz = (hint as NSString).size(withAttributes: attrs)
-            (hint as NSString).draw(at: CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2), withAttributes: attrs)
+            let cfg = UIImage.SymbolConfiguration(pointSize: 22, weight: .light)
+            if let penImg = UIImage(systemName: showLookupHint ? "text.magnifyingglass" : "scribble.variable", withConfiguration: cfg)?
+                .withTintColor(ClickTypePalette.mutedForeground(dark: isDark).withAlphaComponent(0.38), renderingMode: .alwaysOriginal) {
+                let sz = penImg.size
+                penImg.draw(at: CGPoint(x: (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2))
+            }
         }
 
-        // Draw smooth ink strokes
         ctx.saveGState()
         ctx.setStrokeColor(ClickTypePalette.keyForeground(dark: isDark).cgColor)
         ctx.setLineWidth(4.2)
@@ -1337,6 +1472,7 @@ private final class HandwritingPadCanvas: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pt = touches.first?.location(in: self) else { return }
+        ClickTypeHaptics.shared.selectionTick()
         currentStroke = [pt]
         setNeedsDisplay()
     }

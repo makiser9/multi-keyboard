@@ -232,6 +232,57 @@ int main(int argc, char** argv) {
     pk_engine_set_t9(eng, false);
     pk_engine_reset(eng);
 
+    // 7. Multi-Disciplinary Academic Terminology (>18 letters), Abbreviations, Incomplete-Tail Sentence & Literature Self-Learning
+    for (const auto& [py_in, expected] : std::vector<std::pair<const char*, const char*>>{
+        {"lingkaobeineicunyingshe", "零拷贝内存映射"},
+        {"juanjishenjingwangluo", "卷积神经网络"},
+        {"jjsjwl", "卷积神经网络"},
+        {"dayuyanmoxing", "大语言模型"},
+        {"dyymx", "大语言模型"},
+        {"hecigongzhen", "核磁共振"},
+        {"zichanfuzhaibiao", "资产负债表"},
+        {"zhishichanquan", "知识产权"},
+        {"liangzilixue", "量子力学"},
+        {"transformer", "Transformer"},
+        {"crispr", "CRISPR"},
+    }) {
+        type_sequence(eng, py_in);
+        auto cands = collect_words(eng);
+        assert(!cands.empty() && cands[0] == expected);
+        pk_engine_reset(eng);
+    }
+
+    // Trailing incomplete-syllable whole-sentence decoding (`jintianwansh` -> `今天晚上`)
+    type_sequence(eng, "jintianwansh");
+    auto c_incomp = collect_words(eng);
+    assert(!c_incomp.empty() && contains_word(c_incomp, "今天晚上"));
+    pk_engine_reset(eng);
+
+    // Multi-char suffix context resolution (`"我们去"` -> resolves suffix `"去"` + `xian` -> `#1=西安`)
+    pk_engine_set_context(eng, "我们去");
+    type_sequence(eng, "xian");
+    auto c_ctx_suf = collect_words(eng);
+    assert(!c_ctx_suf.empty() && c_ctx_suf[0] == "西安");
+    pk_engine_reset(eng);
+    pk_engine_set_context(eng, "");
+
+    // Pure-offline academic literature self-learning (`pk_engine_learn_text`)
+    const char* abstract_txt =
+        "本文提出了超导拓扑量子阱架构。实验结果表明，超导拓扑量子阱在极低温退相干抑制中显著优于基线模型。";
+    const size_t learned_n = pk_engine_learn_text(eng, abstract_txt);
+    assert(learned_n >= 3);
+
+    type_sequence(eng, "chaodaotuopuliangzijing");
+    auto c_lit = collect_words(eng);
+    assert(!c_lit.empty() && c_lit[0] == "超导拓扑量子阱");
+    pk_engine_reset(eng);
+
+    type_sequence(eng, "cdtplzj");
+    auto c_lit_abbr = collect_words(eng);
+    assert(!c_lit_abbr.empty() && c_lit_abbr[0] == "超导拓扑量子阱");
+    pk_engine_reset(eng);
+    std::printf("  [PASS] Multi-Domain Terms, >18-char DAG, Incomplete-Tail & Literature Self-Learning (%zu terms)\n", learned_n);
+
     pk_engine_destroy(eng);
     ::unlink(wal_path.c_str());
     std::printf("====================================================\n");

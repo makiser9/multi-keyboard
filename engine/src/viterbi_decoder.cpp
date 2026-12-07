@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace purekey {
@@ -15,6 +16,51 @@ size_t utf8_codepoint_count(std::string_view s) noexcept {
         if ((c & 0xC0u) != 0x80u) ++count;
     }
     return count;
+}
+
+void split_utf8_chars(std::string_view s, std::vector<std::string_view>& out) {
+    out.clear();
+    size_t i = 0;
+    while (i < s.size()) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len = 1;
+        if ((c & 0x80u) == 0) len = 1;
+        else if ((c & 0xE0u) == 0xC0u) len = 2;
+        else if ((c & 0xF0u) == 0xE0u) len = 3;
+        else if ((c & 0xF8u) == 0xF0u) len = 4;
+        if (i + len > s.size()) break;
+        out.push_back(s.substr(i, len));
+        i += len;
+    }
+}
+
+bool is_cjk_ideograph(std::string_view ch) noexcept {
+    if (ch.size() < 3) return false;
+    const unsigned char b0 = static_cast<unsigned char>(ch[0]);
+    const unsigned char b1 = static_cast<unsigned char>(ch[1]);
+    const unsigned char b2 = static_cast<unsigned char>(ch[2]);
+    if (ch.size() == 3) {
+        const uint32_t cp = ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+        return (cp >= 0x3400u && cp <= 0x9FFFu);
+    }
+    if (ch.size() == 4) {
+        const unsigned char b3 = static_cast<unsigned char>(ch[3]);
+        const uint32_t cp = ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) | ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+        return (cp >= 0x20000u && cp <= 0x323AFu);
+    }
+    return false;
+}
+
+bool is_literature_stop_char(std::string_view ch) noexcept {
+    static constexpr std::string_view kStops[] = {
+        "的","了","在","是","和","与","及","对","将","为","等","有","而","或","由","从",
+        "被","把","于","但","并","其","该","此","也","都","就","可","能","以","个","中",
+        "这","那","之","更","很","最","不","无","未","已","曾","则","即","若","如","所"
+    };
+    for (const auto& st : kStops) {
+        if (ch == st) return true;
+    }
+    return false;
 }
 
 void copy_to_cstr(std::string_view src, char* dst, size_t cap) noexcept {
@@ -68,8 +114,43 @@ void ViterbiDecoder::set_learning_enabled(bool enabled) {
 }
 
 void ViterbiDecoder::set_context(std::string_view prev_word_utf8) {
-    last_committed_word_ = std::string(prev_word_utf8);
-    last_committed_wid_ = dict_.is_open() ? dict_.find_word_id(prev_word_utf8) : -1;
+    last_committed_word_.clear();
+    last_committed_wid_ = -1;
+
+    if (!prev_word_utf8.empty()) {
+        // Direct match first
+        if (dict_.is_open()) {
+            const int32_t direct_wid = dict_.find_word_id(prev_word_utf8);
+            if (direct_wid >= 0) {
+                last_committed_wid_ = direct_wid;
+                last_committed_word_ = std::string(prev_word_utf8);
+            }
+        }
+        // Longest suffix match (up to 6 UTF-8 chars) when given trailing context before cursor
+        if (last_committed_wid_ < 0) {
+            std::vector<std::string_view> cps;
+            split_utf8_chars(prev_word_utf8, cps);
+            const size_t max_len = std::min<size_t>(6, cps.size());
+            for (size_t len = max_len; len >= 1; --len) {
+                const char* start_ptr = cps[cps.size() - len].data();
+                const char* end_ptr = cps.back().data() + cps.back().size();
+                std::string_view suf(start_ptr, static_cast<size_t>(end_ptr - start_ptr));
+                if (last_committed_word_.empty()) {
+                    last_committed_word_ = std::string(suf);
+                }
+                if (dict_.is_open()) {
+                    const int32_t wid = dict_.find_word_id(suf);
+                    if (wid >= 0) {
+                        last_committed_wid_ = wid;
+                        last_committed_word_ = std::string(suf);
+                        break;
+                    }
+                }
+                if (len == 1) break;
+            }
+        }
+    }
+
     if (!raw_keys_.empty()) {
         redecode();
     } else {
@@ -169,6 +250,9 @@ size_t ViterbiDecoder::select_candidate(size_t index, char* committed_buf, size_
 
     if (!chosen.is_prediction && chosen.raw_key[0] != '\0' && word_sv != chosen.raw_key) {
         user_store_.record_commit(chosen.raw_key, word_sv);
+        if (!last_committed_word_.empty()) {
+            user_store_.record_bigram(last_committed_word_, word_sv);
+        }
     }
 
     last_committed_word_ = chosen.word;
@@ -208,6 +292,170 @@ size_t ViterbiDecoder::import_tsv(std::string_view tsv_utf8) {
     const size_t n = user_store_.import_tsv(tsv_utf8);
     if (n > 0 && !raw_keys_.empty()) redecode();
     return n;
+}
+
+bool ViterbiDecoder::synthesize_pinyin(
+    std::string_view cjk_word,
+    std::string& out_clean_py,
+    std::string& out_abbr_py
+) const {
+    out_clean_py.clear();
+    out_abbr_py.clear();
+    if (!dict_.is_open() || cjk_word.empty()) return false;
+
+    std::vector<std::string_view> cps;
+    split_utf8_chars(cjk_word, cps);
+    if (cps.empty()) return false;
+
+    size_t idx = 0;
+    while (idx < cps.size()) {
+        const size_t max_l = std::min<size_t>(6, cps.size() - idx);
+        int32_t matched_wid = -1;
+        size_t matched_len = 0;
+        for (size_t l = max_l; l >= 1; --l) {
+            const char* s_ptr = cps[idx].data();
+            const char* e_ptr = cps[idx + l - 1].data() + cps[idx + l - 1].size();
+            std::string_view sub(s_ptr, static_cast<size_t>(e_ptr - s_ptr));
+            const int32_t wid = dict_.find_word_id(sub);
+            if (wid >= 0) {
+                matched_wid = wid;
+                matched_len = l;
+                break;
+            }
+            if (l == 1) break;
+        }
+        if (matched_wid < 0) return false;
+
+        std::string_view py_sv(dict_.pinyin_cstr(static_cast<uint32_t>(matched_wid)));
+        if (py_sv.empty()) return false;
+        bool at_start = true;
+        for (char c : py_sv) {
+            if (c == '\'') {
+                at_start = true;
+                continue;
+            }
+            if (c >= 'a' && c <= 'z') {
+                out_clean_py.push_back(c);
+                if (at_start) {
+                    out_abbr_py.push_back(c);
+                    at_start = false;
+                }
+            }
+        }
+        idx += matched_len;
+    }
+    return !out_clean_py.empty();
+}
+
+size_t ViterbiDecoder::learn_text(std::string_view utf8_text) {
+    if (!dict_.is_open() || utf8_text.empty()) return 0;
+
+    std::vector<std::string_view> all_cps;
+    split_utf8_chars(utf8_text, all_cps);
+    if (all_cps.empty()) return 0;
+
+    // 1. Extract clean technical content chunks (contiguous CJK runs split by punctuation & stop chars)
+    std::vector<std::vector<std::string_view>> chunks;
+    std::vector<std::string_view> cur_chunk;
+    for (const auto& cp : all_cps) {
+        if (is_cjk_ideograph(cp) && !is_literature_stop_char(cp)) {
+            cur_chunk.push_back(cp);
+        } else {
+            if (cur_chunk.size() >= 2) {
+                chunks.push_back(std::move(cur_chunk));
+            }
+            cur_chunk.clear();
+        }
+    }
+    if (cur_chunk.size() >= 2) {
+        chunks.push_back(std::move(cur_chunk));
+    }
+    if (chunks.empty()) return 0;
+
+    // 2. Count candidate n-grams (length 2..8) across chunks to discover repeated domain terminology
+    std::unordered_map<std::string, uint32_t> ngram_counts;
+    for (const auto& chk : chunks) {
+        if (chk.size() >= 2 && chk.size() <= 8) {
+            const char* s_ptr = chk.front().data();
+            const char* e_ptr = chk.back().data() + chk.back().size();
+            std::string full_chk(s_ptr, static_cast<size_t>(e_ptr - s_ptr));
+            // Self-contained technical phrase between delimiters gets immediate salience
+            ngram_counts[full_chk] += 2;
+        }
+        for (size_t i = 0; i < chk.size(); ++i) {
+            const size_t max_l = std::min<size_t>(8, chk.size() - i);
+            for (size_t l = 2; l <= max_l; ++l) {
+                const char* s_ptr = chk[i].data();
+                const char* e_ptr = chk[i + l - 1].data() + chk[i + l - 1].size();
+                ngram_counts[std::string(s_ptr, static_cast<size_t>(e_ptr - s_ptr))] += 1;
+            }
+        }
+    }
+
+    size_t learned_terms = 0;
+    std::unordered_set<std::string> novel_registered;
+
+    // Register high-confidence novel multi-char terms (occurring >= 2 times or self-contained technical chunks)
+    for (const auto& [term, cnt] : ngram_counts) {
+        if (cnt < 2) continue;
+        if (dict_.find_word_id(term) >= 0) continue; // Already in base lexicon; will boost during segmentation pass
+        std::string clean_py, abbr_py;
+        if (synthesize_pinyin(term, clean_py, abbr_py)) {
+            const uint32_t freq = std::min<uint32_t>(12000, 2200 + cnt * 450);
+            user_store_.upsert_custom_term(term, clean_py, abbr_py, freq, true);
+            novel_registered.insert(term);
+            ++learned_terms;
+        }
+    }
+
+    // 3. Segment each chunk to boost existing domain terms and learn domain 2-gram collocations
+    for (const auto& chk : chunks) {
+        size_t idx = 0;
+        std::string prev_seg;
+        while (idx < chk.size()) {
+            const size_t max_l = std::min<size_t>(8, chk.size() - idx);
+            std::string matched_term;
+            std::string matched_py;
+            size_t matched_len = 1;
+
+            for (size_t l = max_l; l >= 2; --l) {
+                const char* s_ptr = chk[idx].data();
+                const char* e_ptr = chk[idx + l - 1].data() + chk[idx + l - 1].size();
+                std::string_view sub(s_ptr, static_cast<size_t>(e_ptr - s_ptr));
+                const int32_t wid = dict_.find_word_id(sub);
+                if (wid >= 0) {
+                    matched_term.assign(sub);
+                    matched_py.assign(dict_.pinyin_cstr(static_cast<uint32_t>(wid)));
+                    matched_len = l;
+                    break;
+                }
+                if (novel_registered.find(std::string(sub)) != novel_registered.end()) {
+                    matched_term.assign(sub);
+                    matched_len = l;
+                    break;
+                }
+            }
+
+            if (!matched_term.empty()) {
+                if (!matched_py.empty()) {
+                    user_store_.record_commit(matched_py, matched_term);
+                    ++learned_terms;
+                }
+                if (!prev_seg.empty() && prev_seg != matched_term) {
+                    user_store_.record_bigram(prev_seg, matched_term);
+                }
+                prev_seg = matched_term;
+            } else {
+                prev_seg.assign(chk[idx]);
+            }
+            idx += matched_len;
+        }
+    }
+
+    if (learned_terms > 0 && !raw_keys_.empty()) {
+        redecode();
+    }
+    return learned_terms;
 }
 
 std::string ViterbiDecoder::export_tsv() const {
@@ -316,7 +564,7 @@ void ViterbiDecoder::redecode() {
         }
 
         if (shuangpin_enabled_) {
-            const size_t max_j = std::min<size_t>(n, i + 12);
+            const size_t max_j = std::min<size_t>(n, i + 18);
             for (size_t j = i + 2; j <= max_j; j += 2) {
                 std::string_view sp_span(raw_keys_.data() + i, j - i);
                 if (sp_span.find('\'') != std::string_view::npos) break;
@@ -366,7 +614,7 @@ void ViterbiDecoder::redecode() {
             };
             std::vector<T9Node> frontier;
             frontier.push_back(T9Node{0, ""});
-            const size_t max_j = std::min<size_t>(n, i + 16);
+            const size_t max_j = std::min<size_t>(n, i + 24);
 
             for (size_t j = i + 1; j <= max_j; ++j) {
                 const char d = raw_keys_[j - 1];
@@ -429,19 +677,30 @@ void ViterbiDecoder::redecode() {
                         }
                     }
 
-                    // Trailing 1-2 incomplete T9 digits at end of composition (`5` -> j/k/l, `9349` -> wei + x...)
+                    // Trailing 1-2 incomplete T9 digits at end of composition (`5` -> j/k/l -> `了`, `9349` -> wei + x...)
                     if (j == n && (j - i) <= 2 && !any_exact_at_j) {
-                        size_t pref_added = 0;
+                        const float stub_pen = (i == 0) ? -2.5f : -6.8f;
                         for (const auto& nn : next_f) {
-                            if (pref_added >= 6) break;
                             std::vector<int> pstates;
-                            dict_.prefix_collect(nn.py, 2, pstates);
+                            dict_.prefix_collect(nn.py, 10, pstates);
+                            decltype(PostingView{}.data) best_post = nullptr;
+                            uint8_t best_kflags = 0;
                             for (int pst : pstates) {
                                 const PostingView ppv = dict_.postings_at_state(pst);
-                                if (ppv.count > 0) {
-                                    add_posting_edges(i, j, nn.py, ppv, -2.5f, false, false, nn.py);
-                                    ++pref_added;
+                                for (uint16_t pk = 0; pk < ppv.count; ++pk) {
+                                    const auto& post = ppv.data[pk];
+                                    if (!(post.entry_flags & (kEntryPhrase | kEntryAbbr | kEntryEnglish))) {
+                                        if (!best_post || post.q_weight > best_post->q_weight) {
+                                            best_post = &post;
+                                            best_kflags = ppv.key_flags;
+                                        }
+                                        break;
+                                    }
                                 }
+                            }
+                            if (best_post) {
+                                PostingView single_pv{best_post, 1, best_kflags};
+                                add_posting_edges(i, j, nn.py, single_pv, stub_pen, false, false, nn.py);
                             }
                         }
                     }
@@ -453,8 +712,8 @@ void ViterbiDecoder::redecode() {
             continue;
         }
 
-        // Quanpin incremental Trie walk from position `i`
-        const size_t max_j = std::min<size_t>(n, i + 18);
+        // Quanpin incremental Trie walk from position `i` (up to 32 letters for 5-8 char academic terms)
+        const size_t max_j = std::min<size_t>(n, i + 32);
         int cur_state = 0;
         bool trie_alive = true;
 
@@ -484,7 +743,7 @@ void ViterbiDecoder::redecode() {
                 }
             }
 
-            // Custom TSV entries check
+            // Custom TSV & literature-learned entries check
             if (!has_apo) {
                 if (const auto* cust = user_store_.lookup_custom(raw_span)) {
                     for (size_t cidx = 0; cidx < cust->size() && cidx < 4; ++cidx) {
@@ -493,9 +752,22 @@ void ViterbiDecoder::redecode() {
                         ce.word = (*cust)[cidx].word;
                         ce.syll = std::string(raw_span);
                         ce.raw_key = std::string(raw_span);
-                        ce.score = -1.1f + static_cast<float>(j - i) * 1.65f + 3.4f - static_cast<float>(cidx) * 0.2f;
+                        ce.score = -1.1f + static_cast<float>(j - i) * 1.65f + 3.6f - static_cast<float>(cidx) * 0.2f;
                         dag[i].push_back(std::move(ce));
                         has_non_abbr_phrase = true;
+                    }
+                }
+                if (is_full_input && raw_span.size() >= 2) {
+                    if (const auto* cabbr = user_store_.lookup_custom_abbr(raw_span)) {
+                        for (size_t cidx = 0; cidx < cabbr->size() && cidx < 4; ++cidx) {
+                            DagEdge ce;
+                            ce.to = static_cast<uint16_t>(j);
+                            ce.word = (*cabbr)[cidx].word;
+                            ce.syll = std::string(raw_span);
+                            ce.raw_key = (*cabbr)[cidx].pinyin;
+                            ce.score = -1.8f + static_cast<float>(j - i) * 1.55f + 2.8f - static_cast<float>(cidx) * 0.2f;
+                            dag[i].push_back(std::move(ce));
+                        }
                     }
                 }
             }
@@ -538,7 +810,7 @@ void ViterbiDecoder::redecode() {
                 }
             }
 
-            // Top-25k abbreviation edges only on full-input span (`srf` -> `输入法`)
+            // Top-25k abbreviation edges on full-input span (`srf` -> `输入法`, `jjsjwl` -> `卷积神经网络`)
             if (is_full_input && !has_apo && raw_span.size() >= 2 && trie_alive) {
                 const PostingView pv = dict_.postings_at_state(cur_state);
                 if (pv.key_flags & kEntryAbbr) {
@@ -546,6 +818,40 @@ void ViterbiDecoder::redecode() {
                         if (pv.data[k].entry_flags & kEntryAbbr) {
                             PostingView abbr_pv{&pv.data[k], 1, kEntryAbbr};
                             add_posting_edges(i, j, raw_span, abbr_pv, -1.8f, true, false, raw_span);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Trailing incomplete-syllable prefix completion inside multi-syllable sentences
+        // (e.g. `jintianwansh` -> `今天晚上`, `rengongzhin` -> `人工智能` without dropping whole-sentence beam!)
+        if (i > 0 && (n - i) >= 1 && (n - i) <= 5 && raw_keys_[n - 1] != '\'') {
+            std::string_view trail_span(raw_keys_.data() + i, n - i);
+            if (trail_span.find('\'') == std::string_view::npos) {
+                bool has_edge_to_end = false;
+                for (const auto& e : dag[i]) {
+                    if (!e.is_sep && e.to == n) {
+                        has_edge_to_end = true;
+                        break;
+                    }
+                }
+                if (!has_edge_to_end) {
+                    std::vector<int> tstates;
+                    dict_.prefix_collect(trail_span, 5, tstates);
+                    for (int tst : tstates) {
+                        const PostingView tpv = dict_.postings_at_state(tst);
+                        for (uint16_t pk = 0; pk < tpv.count; ++pk) {
+                            const auto& post = tpv.data[pk];
+                            if (!(post.entry_flags & (kEntryAbbr | kEntryEnglish))) {
+                                // Allow 1-char syllable completion or 2-char phrase completion (e.g. `wansh` -> `晚上`)
+                                const auto& went = dict_.word_entry(post.word_id);
+                                if (went.word_char_len <= 2) {
+                                    PostingView one_pv{&post, 1, tpv.key_flags};
+                                    add_posting_edges(i, n, trail_span, one_pv, -2.15f, false, false, trail_span);
+                                    break;
+                                }
+                            }
                         }
                     }
                 }
@@ -576,6 +882,10 @@ void ViterbiDecoder::redecode() {
     for (size_t i = 0; i < n; ++i) {
         if (beams[i].empty()) continue;
         for (const auto& cur : beams[i]) {
+            const std::string_view prev_w_sv = cur.words.empty()
+                ? std::string_view(last_committed_word_)
+                : std::string_view(cur.words.back().word);
+
             for (const auto& edge : dag[i]) {
                 if (edge.is_sep) {
                     beams[edge.to].push_back(cur);
@@ -589,6 +899,9 @@ void ViterbiDecoder::redecode() {
                                             static_cast<uint32_t>(edge.word_id), bi_lp)) {
                         bg_bonus = 4.25f + bi_lp; // Positive contextual transition gain
                     }
+                }
+                if (!prev_w_sv.empty()) {
+                    bg_bonus += user_store_.get_bigram_boost(prev_w_sv, edge.word);
                 }
 
                 constexpr float kStepPenalty = -1.15f;
@@ -758,6 +1071,9 @@ void ViterbiDecoder::redecode() {
                 if (dict_.lookup_bigram(static_cast<uint32_t>(last_committed_wid_), post.word_id, blp)) {
                     bg_boost = (4.25f + blp) * 6.0f;
                 }
+            }
+            if (!last_committed_word_.empty()) {
+                bg_boost += user_store_.get_bigram_boost(last_committed_word_, w_sv) * 6.0f;
             }
             const float u_boost = user_store_.get_decayed_boost(lookup_full, w_sv) * 8.0f;
 

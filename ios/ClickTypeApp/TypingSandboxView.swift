@@ -162,7 +162,7 @@ struct TypingSandboxView: View {
                         .padding(.vertical, 4)
                         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.32), lineWidth: 1))
 
-                        ForEach(["woshishui", "jintianwanshangchishenme", "xian", "nihso", "offline"], id: \.self) { demo in
+                        ForEach(["juanjishenjingwangluo", "jjsjwl", "hecigongzhen", "zichanfuzhaibiao", "jintianwanshangchishenme", "nihso", "offline"], id: \.self) { demo in
                             Button(demo) {
                                 engine.setKeyboardMode(.qwerty26)
                                 engine.resetComposition()

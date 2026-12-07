@@ -83,8 +83,9 @@ size_t pk_engine_select_candidate(
     size_t buf_cap
 );
 
-/* Local Dynamic Lexicon & TSV Snapshot Closed-Loop */
+/* Local Dynamic Lexicon, Literature Self-Learning & TSV Snapshot Closed-Loop */
 size_t pk_engine_import_tsv(PKEngine* engine, const char* tsv_utf8);
+size_t pk_engine_learn_text(PKEngine* engine, const char* utf8_text);
 size_t pk_engine_export_tsv(const PKEngine* engine, char* out_buf, size_t buf_cap);
 void pk_engine_clear_user_dict(PKEngine* engine);
 void pk_engine_get_stats(const PKEngine* engine, PKEngineStats* out_stats);

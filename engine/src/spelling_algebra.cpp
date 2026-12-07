@@ -219,24 +219,39 @@ void SpellingAlgebra::generate_fuzzy_variants(std::string_view seg, std::vector<
         out.push_back(FuzzyVariant{std::move(v), pen});
     };
 
-    // Initial fuzzy rules: z<->zh, c<->ch, s<->sh, n<->l
-    if (seg.substr(0, 2) == "zh") push_unique("z" + std::string(seg.substr(2)), -1.25f);
-    else if (seg[0] == 'z')       push_unique("zh" + std::string(seg.substr(1)), -1.25f);
-    if (seg.substr(0, 2) == "ch") push_unique("c" + std::string(seg.substr(2)), -1.25f);
-    else if (seg[0] == 'c')       push_unique("ch" + std::string(seg.substr(1)), -1.25f);
-    if (seg.substr(0, 2) == "sh") push_unique("s" + std::string(seg.substr(2)), -1.25f);
-    else if (seg[0] == 's')       push_unique("sh" + std::string(seg.substr(1)), -1.25f);
-    if (seg[0] == 'n')            push_unique("l" + std::string(seg.substr(1)), -1.40f);
-    else if (seg[0] == 'l')       push_unique("n" + std::string(seg.substr(1)), -1.40f);
+    // Initial fuzzy rules: z<->zh, c<->ch, s<->sh, n<->l, hu<->fu
+    std::vector<std::pair<std::string, float>> init_vars;
+    if (seg.substr(0, 2) == "zh") init_vars.emplace_back("z" + std::string(seg.substr(2)), -1.25f);
+    else if (seg[0] == 'z')       init_vars.emplace_back("zh" + std::string(seg.substr(1)), -1.25f);
+    if (seg.substr(0, 2) == "ch") init_vars.emplace_back("c" + std::string(seg.substr(2)), -1.25f);
+    else if (seg[0] == 'c')       init_vars.emplace_back("ch" + std::string(seg.substr(1)), -1.25f);
+    if (seg.substr(0, 2) == "sh") init_vars.emplace_back("s" + std::string(seg.substr(2)), -1.25f);
+    else if (seg[0] == 's')       init_vars.emplace_back("sh" + std::string(seg.substr(1)), -1.25f);
+    if (seg[0] == 'n')            init_vars.emplace_back("l" + std::string(seg.substr(1)), -1.40f);
+    else if (seg[0] == 'l')       init_vars.emplace_back("n" + std::string(seg.substr(1)), -1.40f);
+    if (seg.substr(0, 2) == "hu") init_vars.emplace_back("fu" + std::string(seg.substr(2)), -1.55f);
+    else if (seg.substr(0, 2) == "fu") init_vars.emplace_back("hu" + std::string(seg.substr(2)), -1.55f);
 
-    // Final fuzzy rules: in<->ing, en<->eng, an<->ang
-    const size_t n = seg.size();
-    if (n >= 3 && seg.substr(n - 3) == "ing") push_unique(std::string(seg.substr(0, n - 3)) + "in", -1.10f);
-    else if (n >= 2 && seg.substr(n - 2) == "in") push_unique(std::string(seg) + "g", -1.10f);
-    if (n >= 3 && seg.substr(n - 3) == "eng") push_unique(std::string(seg.substr(0, n - 3)) + "en", -1.10f);
-    else if (n >= 2 && seg.substr(n - 2) == "en") push_unique(std::string(seg) + "g", -1.10f);
-    if (n >= 3 && seg.substr(n - 3) == "ang") push_unique(std::string(seg.substr(0, n - 3)) + "an", -1.10f);
-    else if (n >= 2 && seg.substr(n - 2) == "an") push_unique(std::string(seg) + "g", -1.10f);
+    for (const auto& iv : init_vars) {
+        push_unique(iv.first, iv.second);
+    }
+
+    // Final fuzzy helper: in<->ing, en<->eng, an<->ang (including ian<->iang, uan<->uang)
+    auto apply_final_fuzzy = [&](std::string_view base, float base_pen) {
+        const size_t n = base.size();
+        if (n >= 3 && base.substr(n - 3) == "ing") push_unique(std::string(base.substr(0, n - 3)) + "in", base_pen - 1.10f);
+        else if (n >= 2 && base.substr(n - 2) == "in") push_unique(std::string(base) + "g", base_pen - 1.10f);
+        if (n >= 3 && base.substr(n - 3) == "eng") push_unique(std::string(base.substr(0, n - 3)) + "en", base_pen - 1.10f);
+        else if (n >= 2 && base.substr(n - 2) == "en") push_unique(std::string(base) + "g", base_pen - 1.10f);
+        if (n >= 3 && base.substr(n - 3) == "ang") push_unique(std::string(base.substr(0, n - 3)) + "an", base_pen - 1.10f);
+        else if (n >= 2 && base.substr(n - 2) == "an") push_unique(std::string(base) + "g", base_pen - 1.10f);
+    };
+
+    apply_final_fuzzy(seg, 0.0f);
+    // Compound initial + final fuzzy variants (e.g. zang <-> zhang <-> zan, cen <-> cheng, sen <-> sheng)
+    for (const auto& iv : init_vars) {
+        apply_final_fuzzy(iv.first, iv.second);
+    }
 }
 
 bool SpellingAlgebra::expand_xiaohe_span(

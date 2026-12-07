@@ -154,6 +154,16 @@ public final class ClickTypeEngineBridge: ObservableObject {
         return Int(count)
     }
 
+    /// 纯离线专业文献自学习：直接输入论文摘要/技术文档原文，C++17 引擎自动抽取领域术语、合成拼音与简拼并学习二元搭配
+    public func learnLiterature(_ text: String) -> Int {
+        guard let h = handle else { return 0 }
+        let count = text.withCString { cStr in
+            pk_engine_learn_text(h, cStr)
+        }
+        refreshPublishedState()
+        return Int(count)
+    }
+
     public func exportTSV() -> String {
         guard let h = handle else { return "" }
         let needed = pk_engine_export_tsv(h, nil, 0)

@@ -121,9 +121,16 @@ struct PrivacyDashboardView: View {
     @State private var showClearConfirmation: Bool = false
 
     enum TSVSheetMode: Identifiable {
+        case learnLiterature
         case importTSV
         case exportTSV
-        var id: Int { self == .importTSV ? 1 : 2 }
+        var id: Int {
+            switch self {
+            case .learnLiterature: return 0
+            case .importTSV: return 1
+            case .exportTSV: return 2
+            }
+        }
     }
 
     var body: some View {
@@ -249,10 +256,21 @@ struct PrivacyDashboardView: View {
                         ClickTypePreferences.shared.voiceModuleEnabled = $0
                     }
                     Divider()
-                    prefToggleRow("计算机与工程扩展词包", subtitle: "挂载双数组字典树、维特比解码等专业术语", isOn: $techPackOn) { enabled in
+                    prefToggleRow("多学科专业术语增强词包", subtitle: "覆盖 AI/计算机、临床医学、金融量化、法学、数理量子等 12 学科", isOn: $techPackOn) { enabled in
                         ClickTypePreferences.shared.techDomainPackEnabled = enabled
                         if enabled {
-                            _ = engine.importTSV("双数组字典树\tshuangshuzuzidianshu\t9000\n维特比解码\tweitebijiema\t8800\n零拷贝内存映射\tlingkaobeineicunyingshe\t9200\n")
+                            _ = engine.importTSV("""
+                            双数组字典树\tshuang'shu'zu'zi'dian'shu\t9600
+                            维特比解码\twei'te'bi'jie'ma\t9400
+                            零拷贝内存映射\tling'kao'bei'nei'cun'ying'she\t9600
+                            卷积神经网络\tjuan'ji'shen'jing'wang'luo\t9500
+                            检索增强生成\tjian'suo'zeng'qiang'sheng'cheng\t9400
+                            随机对照试验\tsui'ji'dui'zhao'shi'yan\t9300
+                            核磁共振成像\the'ci'gong'zhen'cheng'xiang\t9300
+                            资产负债表\tzi'chan'fu'zhai'biao\t9400
+                            奇异值分解\tqi'yi'zhi'fen'jie\t9200
+                            薛定谔方程\txue'ding'e'fang'cheng\t9200
+                            """)
                             refreshMetrics()
                         }
                     }
@@ -265,13 +283,13 @@ struct PrivacyDashboardView: View {
                 .background(Color(UIColor.secondarySystemGroupedBackground))
                 .cornerRadius(12)
 
-                // 4. 本地个人词库 TSV 闭环卡片
+                // 4. 专业文献自学习与本地个人词库 TSV 闭环卡片
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("本地个人词库闭环 (TSV)")
+                            Text("专业文献自学习 & 个人词库 (TSV)")
                                 .font(.system(size: 12, weight: .medium))
-                            Text("支持词条 ⇥ 全拼 ⇥ 权重纯离线导入导出")
+                            Text("粘贴论文摘要自动抽取领域术语、合成全拼与首字母简拼")
                                 .font(.system(size: 10))
                                 .foregroundColor(.secondary)
                         }
@@ -284,9 +302,20 @@ struct PrivacyDashboardView: View {
                             .cornerRadius(6)
                     }
 
+                    Button("粘贴专业文献自动学习术语") {
+                        tsvDraftText = "本文提出了超导拓扑量子阱与稀疏注意力蒸馏框架。临床随机对照试验与消融实验结果表明，超导拓扑量子阱在极低温退相干抑制与药代动力学建模中显著优于基线模型。"
+                        tsvSheetMode = .learnLiterature
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.primary)
+                    .foregroundColor(Color(UIColor.systemBackground))
+                    .cornerRadius(8)
+
                     HStack(spacing: 8) {
                         Button("导入 TSV") {
-                            tsvDraftText = "反重力\tfanzhongli\t1500\n极简输入法\tjijianshurufa\t1800"
+                            tsvDraftText = "反重力\tfan'zhong'li\t1500\n极简输入法\tji'jian'shu'ru'fa\t1800"
                             tsvSheetMode = .importTSV
                         }
                         .buttonStyle(ClickTypeZincOutlineButtonStyle())
@@ -347,14 +376,21 @@ struct PrivacyDashboardView: View {
         }
         .sheet(item: $tsvSheetMode) { mode in
             VStack(alignment: .leading, spacing: 12) {
-                Text(mode == .importTSV ? "导入本地 TSV 词表" : "导出本地 TSV 快照")
-                    .font(.system(size: 15, weight: .semibold))
-                Text("格式：词条[TAB]拼音[TAB]权重（全程本机沙盒处理）")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.secondary)
+                Text(
+                    mode == .learnLiterature ? "纯离线专业文献自学习"
+                    : (mode == .importTSV ? "导入本地 TSV 词表" : "导出本地 TSV 快照")
+                )
+                .font(.system(size: 15, weight: .semibold))
+                Text(
+                    mode == .learnLiterature
+                    ? "粘贴论文摘要、病历、法律文书或技术规范，本机引擎将自动抽取高频专业术语、合成全拼与简拼并记录上下文搭配（0 字节联网）"
+                    : "格式：词条[TAB]拼音[TAB]权重（全程本机沙盒处理）"
+                )
+                .font(.system(size: 11, design: mode == .learnLiterature ? .default : .monospaced))
+                .foregroundColor(.secondary)
 
                 TextEditor(text: $tsvDraftText)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 12, design: mode == .learnLiterature ? .default : .monospaced))
                     .padding(8)
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
 
@@ -363,13 +399,24 @@ struct PrivacyDashboardView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                     Spacer()
-                    Button(mode == .importTSV ? "确认导入" : "复制 TSV 快照") {
-                        if mode == .importTSV {
+                    Button(
+                        mode == .learnLiterature ? "提取术语并学习"
+                        : (mode == .importTSV ? "确认导入" : "复制 TSV 快照")
+                    ) {
+                        switch mode {
+                        case .learnLiterature:
+                            let n = engine.learnLiterature(tsvDraftText)
+                            ClickTypeHaptics.shared.commitTap()
+                            refreshMetrics()
+                            tsvSheetMode = nil
+                            showToast("已从文献学习 \(n) 项专业术语与搭配")
+                        case .importTSV:
                             let n = engine.importTSV(tsvDraftText)
+                            ClickTypeHaptics.shared.commitTap()
                             refreshMetrics()
                             tsvSheetMode = nil
                             showToast("已导入 \(n) 条词条")
-                        } else {
+                        case .exportTSV:
                             UIPasteboard.general.string = tsvDraftText
                             tsvSheetMode = nil
                             showToast("已复制 TSV 快照")
@@ -394,6 +441,7 @@ struct PrivacyDashboardView: View {
             set: { val in
                 isOn.wrappedValue = val
                 onChange(val)
+                ClickTypeHaptics.shared.functionTap()
                 showToast("\(title)已\(val ? "开启" : "关闭")")
             }
         )) {

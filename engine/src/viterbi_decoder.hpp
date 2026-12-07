@@ -43,6 +43,7 @@ public:
     size_t select_candidate(size_t index, char* committed_buf, size_t buf_cap);
 
     size_t import_tsv(std::string_view tsv_utf8);
+    size_t learn_text(std::string_view utf8_text);
     std::string export_tsv() const;
     void clear_user_dict();
     void fill_stats(PKEngineStats& out_stats) const noexcept;
@@ -61,6 +62,7 @@ private:
 
     void redecode();
     void populate_next_word_predictions();
+    bool synthesize_pinyin(std::string_view cjk_word, std::string& out_clean_py, std::string& out_abbr_py) const;
 
     MMapDict dict_;
     SpellingAlgebra algebra_;

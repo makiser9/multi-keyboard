@@ -117,6 +117,11 @@ size_t pk_engine_import_tsv(PKEngine* engine, const char* tsv_utf8) {
     return engine->decoder.import_tsv(tsv_utf8);
 }
 
+size_t pk_engine_learn_text(PKEngine* engine, const char* utf8_text) {
+    if (!engine || !utf8_text) return 0;
+    return engine->decoder.learn_text(utf8_text);
+}
+
 size_t pk_engine_export_tsv(const PKEngine* engine, char* out_buf, size_t buf_cap) {
     if (!engine) return 0;
     const std::string snap = engine->decoder.export_tsv();

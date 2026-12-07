@@ -299,4 +299,77 @@ public enum ClickTypePalette {
         dark ? UIColor(white: 1.0, alpha: 0.08)
              : UIColor(white: 0.0, alpha: 0.08)
     }
+    public static func keyBorder(dark: Bool) -> UIColor {
+        dark ? UIColor(white: 1.0, alpha: 0.08)
+             : UIColor(white: 0.0, alpha: 0.05)
+    }
+}
+
+/// ClickType — 零延迟刚性触觉反馈引擎（预热 Taptic Engine + `.rigid` 机械微动短脉冲 + 14ms 防堆叠滤波，干净利落、反馈结实）
+@MainActor
+public final class ClickTypeHaptics {
+    public static let shared = ClickTypeHaptics()
+
+    private let rigidGen = UIImpactFeedbackGenerator(style: .rigid)
+    private let mediumGen = UIImpactFeedbackGenerator(style: .medium)
+    private let selectionGen = UISelectionFeedbackGenerator()
+    private var lastPulseUptime: TimeInterval = 0
+
+    private init() {}
+
+    /// 键盘出现或手指刚接触屏幕时预唤醒线性马达，消除首键 15ms 启动迟滞
+    public func prepareAll() {
+        guard ClickTypePreferences.shared.hapticEnabled else { return }
+        rigidGen.prepare()
+        mediumGen.prepare()
+        selectionGen.prepare()
+    }
+
+    /// 常规字母 / 九宫格 / 符号键按下：短促结实的刚性单周期微动（干净利落不拖泥带水）
+    public func keyTap() {
+        guard ClickTypePreferences.shared.hapticEnabled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPulseUptime >= 0.014 else { return }
+        lastPulseUptime = now
+        rigidGen.impactOccurred(intensity: 0.90)
+        rigidGen.prepare()
+    }
+
+    /// 功能键（Shift / 123 / 退格首击 / 中英切换 / 面板切换）：满强度清脆刚性点击
+    public func functionTap() {
+        guard ClickTypePreferences.shared.hapticEnabled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPulseUptime >= 0.012 else { return }
+        lastPulseUptime = now
+        rigidGen.impactOccurred(intensity: 1.0)
+        rigidGen.prepare()
+    }
+
+    /// 确认上屏 / 回车 / 长按触发语音或上标：扎实沉稳的确认反馈
+    public func commitTap() {
+        guard ClickTypePreferences.shared.hapticEnabled else { return }
+        lastPulseUptime = ProcessInfo.processInfo.systemUptime
+        mediumGen.impactOccurred(intensity: 0.92)
+        mediumGen.prepare()
+    }
+
+    /// 长按退格连续删除棘轮刻度反馈
+    public func repeatDeleteTick() {
+        guard ClickTypePreferences.shared.hapticEnabled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPulseUptime >= 0.025 else { return }
+        lastPulseUptime = now
+        rigidGen.impactOccurred(intensity: 0.65)
+        rigidGen.prepare()
+    }
+
+    /// 空格滑块移动光标 / 下滑锁定上标 / 音节筛选切换：精准棘轮档位感
+    public func selectionTick() {
+        guard ClickTypePreferences.shared.hapticEnabled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastPulseUptime >= 0.016 else { return }
+        lastPulseUptime = now
+        selectionGen.selectionChanged()
+        selectionGen.prepare()
+    }
 }

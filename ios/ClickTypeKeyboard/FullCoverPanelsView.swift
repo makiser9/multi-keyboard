@@ -191,8 +191,12 @@ public final class FullCoverPanelsView: UIView {
         let footerY = h - footerH
         let backBtn = UIButton(type: .system)
         backBtn.frame = CGRect(x: 8, y: footerY + 4, width: 46, height: 32)
-        backBtn.setTitle("←", for: .normal)
-        backBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .bold)
+        if let kbImg = UIImage(systemName: "keyboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)) {
+            backBtn.setImage(kbImg, for: .normal)
+        } else {
+            backBtn.setTitle("ABC", for: .normal)
+        }
+        backBtn.tintColor = ClickTypePalette.returnKeyForeground(dark: isDark)
         backBtn.backgroundColor = ClickTypePalette.returnKeyBackground(dark: isDark)
         backBtn.setTitleColor(ClickTypePalette.returnKeyForeground(dark: isDark), for: .normal)
         backBtn.layer.cornerRadius = 16
@@ -448,7 +452,7 @@ public final class FullCoverPanelsView: UIView {
 
         let current = ClickTypePreferences.shared.keyboardMode
         let langs: [(mode: ClickTypeKeyboardMode, label: String, badge: String)] = [
-            (.qwerty26, "中文 / English", "中/EN"),
+            (.qwerty26, "中文 / English", "CN/EN"),
             (.japanese, "日本語 (かな)", "あ"),
             (.korean, "한국어 (두벌식)", "한글"),
             (.european, "Français / ES / DE", "ÀÜÑ")
@@ -541,9 +545,13 @@ public final class FullCoverPanelsView: UIView {
         // Footer
         let footerY = h - footerH
         let backBtn = UIButton(type: .system)
-        backBtn.frame = CGRect(x: 8, y: footerY + 4, width: 64, height: 32)
-        backBtn.setTitle("← 返回", for: .normal)
-        backBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        backBtn.frame = CGRect(x: 8, y: footerY + 4, width: 52, height: 32)
+        if let kbImg = UIImage(systemName: "keyboard", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)) {
+            backBtn.setImage(kbImg, for: .normal)
+        } else {
+            backBtn.setTitle("ABC", for: .normal)
+        }
+        backBtn.tintColor = ClickTypePalette.returnKeyForeground(dark: isDark)
         backBtn.backgroundColor = ClickTypePalette.returnKeyBackground(dark: isDark)
         backBtn.setTitleColor(ClickTypePalette.returnKeyForeground(dark: isDark), for: .normal)
         backBtn.layer.cornerRadius = 16
@@ -732,7 +740,7 @@ public final class FullCoverPanelsView: UIView {
 
         let allItems: [(key: String, title: String)] = [
             ("ai_ask", "AI+ 智能问答与润色"),
-            ("live_translate", "文/A 边写边译"),
+            ("live_translate", "A⇄ 边写边译"),
             ("clipboard", "本地剪贴板"),
             ("emoji", "表情与颜文字"),
             ("voice", "顶部快捷麦克风"),
@@ -839,8 +847,12 @@ public final class FullCoverPanelsView: UIView {
     private func makeHoldBackspaceButton(frame: CGRect) -> UIButton {
         let btn = UIButton(type: .system)
         btn.frame = frame
-        btn.setTitle("⌫", for: .normal)
-        btn.titleLabel?.font = .systemFont(ofSize: 17, weight: .medium)
+        if let delImg = UIImage(systemName: "delete.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)) {
+            btn.setImage(delImg, for: .normal)
+        } else {
+            btn.setTitle("⌫", for: .normal)
+        }
+        btn.tintColor = ClickTypePalette.keyForeground(dark: isDark)
         btn.backgroundColor = ClickTypePalette.funcKeyBackground(dark: isDark)
         btn.setTitleColor(ClickTypePalette.keyForeground(dark: isDark), for: .normal)
         btn.layer.cornerRadius = min(16, frame.height / 2)
@@ -851,30 +863,36 @@ public final class FullCoverPanelsView: UIView {
 
     // MARK: - Actions
     @objc private func handleBackToKeyboard() {
+        ClickTypeHaptics.shared.functionTap()
         showPanel(.none)
         onCloseToKeyboard?()
     }
 
     @objc private func handleBackToMainMenu() {
+        ClickTypeHaptics.shared.functionTap()
         showPanel(.mainMenu)
     }
 
     @objc private func handleOpenKeyboardSelector() {
+        ClickTypeHaptics.shared.functionTap()
         showPanel(.keyboardSelector)
     }
 
     @objc private func handleSwitchToKaomojiCat() {
+        ClickTypeHaptics.shared.selectionTick()
         emojiCategoryIndex = 0
         rebuildPanelUI()
     }
 
     @objc private func handleEmojiTabTap(_ sender: UIButton) {
+        ClickTypeHaptics.shared.selectionTick()
         emojiCategoryIndex = sender.tag
         rebuildPanelUI()
     }
 
     @objc private func handleEmojiItemTap(_ sender: UIButton) {
         guard let txt = sender.title(for: .normal), !txt.isEmpty else { return }
+        ClickTypeHaptics.shared.keyTap()
         if txt.unicodeScalars.first?.properties.isEmojiPresentation == true || txt.count <= 2 {
             ClickTypePreferences.shared.recordEmojiUse(txt)
         }
@@ -1066,6 +1084,7 @@ public final class FullCoverPanelsView: UIView {
     }
 
     @objc private func handleBackspaceDown() {
+        ClickTypeHaptics.shared.functionTap()
         onBackspace?()
         stopBackspaceRepeat()
         repeatDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
@@ -1078,6 +1097,7 @@ public final class FullCoverPanelsView: UIView {
     private func startBackspaceFastTick() {
         repeatTickTimer = Timer.scheduledTimer(withTimeInterval: 0.055, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
+                ClickTypeHaptics.shared.repeatDeleteTick()
                 self?.onBackspace?()
             }
         }
