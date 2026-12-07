@@ -2,8 +2,8 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var engine: ClickTypeEngineBridge
-    @State private var selectedTab: Int = 0 // 0: 打字体验, 1: 隐私面板
-    @State private var isDarkTheme: Bool = false
+    @State private var selectedTab: Int = 0 // 0: 打字体验, 1: 隐私与设置
+    @State private var isDarkTheme: Bool = (ClickTypePreferences.shared.themeMode == "dark")
     @State private var toastMessage: String?
 
     var body: some View {
@@ -13,24 +13,23 @@ struct ContentView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // 顶栏品牌与「素白 / 墨黑」主题切换（严格复刻 HTML 原型）
                 HStack {
                     HStack(spacing: 8) {
                         Text("CT")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(width: 24, height: 24)
-                            .background(isDarkTheme ? Color(white: 0.12) : .white)
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 26, height: 26)
+                            .background(isDarkTheme ? Color(white: 0.14) : .white)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color.gray.opacity(0.35), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 7)
+                                    .stroke(Color.gray.opacity(0.32), lineWidth: 1)
                             )
-                            .cornerRadius(6)
+                            .cornerRadius(7)
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text("ClickType")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("v1.0 · PURE OFFLINE ENGINE")
-                                .font(.system(size: 10, weight: .regular, design: .monospaced))
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("PURE OFFLINE MULTI-IME")
+                                .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                                 .foregroundColor(.secondary)
                         }
                     }
@@ -67,10 +66,9 @@ struct ContentView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
 
-                // 分段控制器：「打字体验」 / 「隐私面板」
                 HStack(spacing: 4) {
-                    tabButton(title: "打字体验", index: 0)
-                    tabButton(title: "隐私面板", index: 1)
+                    tabButton(title: "打字与键盘切换", index: 0)
+                    tabButton(title: "语音与隐私设置", index: 1)
                 }
                 .padding(4)
                 .background(Color.secondary.opacity(0.12))
@@ -101,12 +99,21 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(isDarkTheme ? .dark : .light)
+        .onAppear {
+            let mode = ClickTypePreferences.shared.themeMode
+            if mode == "dark" {
+                isDarkTheme = true
+            } else if mode == "light" {
+                isDarkTheme = false
+            }
+        }
     }
 
     private func tabButton(title: String, index: Int) -> some View {
         let active = (selectedTab == index)
         return Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            withAnimation(.easeInOut(duration: 0.14)) {
                 selectedTab = index
             }
         } label: {
@@ -122,7 +129,7 @@ struct ContentView: View {
 
     private func triggerToast(_ msg: String) {
         withAnimation { toastMessage = msg }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             if toastMessage == msg {
                 withAnimation { toastMessage = nil }
             }

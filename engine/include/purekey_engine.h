@@ -39,9 +39,16 @@ bool pk_engine_open_user_store(PKEngine* engine, const char* wal_path);
 
 /* Runtime Preferences (Zero dictionary bloat) */
 void pk_engine_set_shuangpin(PKEngine* engine, bool enabled);
+void pk_engine_set_t9(PKEngine* engine, bool enabled);
 void pk_engine_set_fuzzy(PKEngine* engine, bool enabled);
 void pk_engine_set_learning_enabled(PKEngine* engine, bool enabled);
 void pk_engine_set_context(PKEngine* engine, const char* prev_word_utf8);
+
+/* T9 9-Key Syllable Filter List & Dynamic Resegmentation */
+size_t pk_engine_t9_syllable_count(const PKEngine* engine);
+const char* pk_engine_get_t9_syllable(const PKEngine* engine, size_t index);
+bool pk_engine_select_t9_syllable(PKEngine* engine, size_t index);
+int32_t pk_engine_selected_t9_syllable_index(const PKEngine* engine);
 
 /* Keystroke & Normalized Touch Input:
  * Pass norm_x < 0 or norm_y < 0 when typing from a physical keyboard without touch coordinates.

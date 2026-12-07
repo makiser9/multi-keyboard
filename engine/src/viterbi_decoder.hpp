@@ -21,6 +21,7 @@ public:
     bool open_user_store(const char* wal_path);
 
     void set_shuangpin(bool enabled);
+    void set_t9(bool enabled);
     void set_fuzzy(bool enabled);
     void set_learning_enabled(bool enabled);
     void set_context(std::string_view prev_word_utf8);
@@ -33,6 +34,11 @@ public:
     bool get_candidate(size_t index, PKCandidateOut& out) const noexcept;
     const char* segmented_pinyin() const noexcept { return segmented_preview_.c_str(); }
     const char* raw_pinyin() const noexcept { return raw_keys_.c_str(); }
+
+    size_t t9_syllable_count() const noexcept { return t9_syllables_.size(); }
+    const char* get_t9_syllable(size_t index) const noexcept;
+    bool select_t9_syllable(size_t index);
+    int32_t selected_t9_syllable_index() const noexcept { return selected_t9_index_; }
 
     size_t select_candidate(size_t index, char* committed_buf, size_t buf_cap);
 
@@ -61,6 +67,7 @@ private:
     UserLearningStore user_store_;
 
     bool shuangpin_enabled_ = false;
+    bool t9_enabled_ = false;
     bool fuzzy_enabled_ = true;
 
     std::string raw_keys_;
@@ -71,6 +78,9 @@ private:
 
     std::string segmented_preview_;
     std::vector<PKCandidateOut> candidates_;
+    std::vector<std::string> t9_syllables_;
+    std::string locked_t9_syllable_;
+    int32_t selected_t9_index_ = 0;
 };
 
 } // namespace purekey

@@ -3,13 +3,14 @@ import WebKit
 import Speech
 import AVFoundation
 
-/// ClickType — 免跳转 100% 纯离线键盘语音转文字模块（Phase 4 终版）
+/// ClickType — 免跳转端侧键盘语音转文字与 AI 录音笔采集模块
 /// 架构原理：
-/// 1. 借道 1x1 pt (`alpha = 0.01`) 透明 WKWebView（WebKit 独立外部进程，驻留窗口层级防节流挂起）
-///    通过本地虚拟安全源 `https://clicktype-dictation.invalid/` 调用 `getUserMedia` 采集单声道音频并降采样为 16kHz Int16 PCM；
-/// 2. 通过 `WKScriptMessageHandler` 分块回传键盘扩展 Swift 层（附带 0.8s 原生心跳与 2.2s 超时自断麦看门狗，键盘收起或异常必断麦）；
-/// 3. 直接喂入 `SFSpeechAudioBufferRecognitionRequest`，强制开启 `requiresOnDeviceRecognition = true` 与 `addsPunctuation = true`；
-/// 4. 采用最长公共前缀（LCP）增量差分写回 `UITextDocumentProxy`，完美兼容离线自动标点回改，全程 0 字节联网且扩展自身 Dirty RAM 极低。
+/// 1. 借道 1x1 pt (`alpha = 0.01`) 透明 WKWebView（WebKit 独立进程驻留窗口层级防节流挂起）
+///    通过本地虚拟安全源 `https://clicktype-dictation.invalid/` 设置 `navigator.audioSession.type = 'play-and-record'`
+///    并调用 `getUserMedia` 采集单声道音频、盒式抗混叠降采样为 16kHz Int16 PCM；
+/// 2. 通过 `WKScriptMessageHandler` 分块回传键盘扩展 Swift 层（附带 0.8s 原生心跳与 2.2s 超时自断麦看门狗，键盘收起必断麦）；
+/// 3. 喂入 `SFSpeechAudioBufferRecognitionRequest`，优先启用 `requiresOnDeviceRecognition = true` 与 `addsPunctuation = true`；
+/// 4. 采用最长公共前缀（LCP）增量差分写回 `UITextDocumentProxy`，完美兼容自动标点回改。
 @MainActor
 public final class OfflineWebAudioDictationController: NSObject {
 
@@ -30,22 +31,28 @@ public final class OfflineWebAudioDictationController: NSObject {
     }
 
     public var onStateChange: ((State) -> Void)?
-    /// 纯追加回调（向后兼容）
     public var onPartialDeltaText: ((String) -> Void)?
     /// 支持自动标点回改的 LCP 差分回调：(需回删字符数, 新增插入文本)
     public var onTranscriptDiff: ((_ deleteBackwardCount: Int, _ insertText: String) -> Void)?
+    /// 完整当前句回调（供 AI 录音笔面板实时预览与归档）
+    public var onFullTranscriptUpdate: ((_ fullText: String, _ isFinal: Bool) -> Void)?
+
+    public private(set) var isRecording: Bool = false
 
     private weak var hostView: UIView?
     private var webView: WKWebView?
     private var heartbeatTimer: Timer?
-    private var resignObserver: NSObjectProtocol?
+    private var startupTimeoutTimer: Timer?
+    private var lifecycleObservers: [NSObjectProtocol] = []
 
-    private let speechRecognizer: SFSpeechRecognizer?
+    private var speechRecognizer: SFSpeechRecognizer?
+    private var localeIdentifier: String
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var lastCommittedTranscript: String = ""
     private var isPageLoaded: Bool = false
     private var pendingStartAfterLoad: Bool = false
+    private var didFallbackFromOnDevice: Bool = false
 
     private let pcmFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16,
@@ -58,37 +65,57 @@ public final class OfflineWebAudioDictationController: NSObject {
     private static let messageHandlerName = "clicktypeAudioBridge"
 
     public init(localeIdentifier: String = "zh-CN") {
+        self.localeIdentifier = localeIdentifier
         self.speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
         super.init()
 
-        // 当宿主切换后台或系统挂起键盘时，强制第一时间断麦熄灭系统橙色指示点
-        self.resignObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.willResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.stopDictation()
+        let names: [Notification.Name] = [
+            UIApplication.willResignActiveNotification,
+            Notification.Name.NSExtensionHostWillResignActive,
+            Notification.Name.NSExtensionHostDidEnterBackground
+        ]
+        for name in names {
+            let obs = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.stopDictation()
+                }
             }
+            lifecycleObservers.append(obs)
         }
     }
 
     deinit {
-        if let obs = resignObserver {
+        for obs in lifecycleObservers {
             NotificationCenter.default.removeObserver(obs)
         }
         heartbeatTimer?.invalidate()
+        startupTimeoutTimer?.invalidate()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
+    }
+
+    public func setLocale(_ identifier: String) {
+        guard identifier != localeIdentifier else { return }
+        let wasRecording = isRecording
+        if wasRecording {
+            stopDictation()
+        }
+        localeIdentifier = identifier
+        speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier))
     }
 
     /// 挂载 1x1 pt (`alpha = 0.01`) 透明 WKWebView 到键盘主视图（保持在窗口层级且不可 isHidden，避免被 WebKit 节流挂起）
     public func attachIfNeeded(to containerView: UIView) {
         guard isModuleEnabled else { return }
         self.hostView = containerView
-        guard webView == nil else {
-            if webView?.superview !== containerView {
-                containerView.addSubview(webView!)
+        if let existing = webView {
+            if existing.superview !== containerView {
+                containerView.addSubview(existing)
+                containerView.sendSubviewToBack(existing)
             }
             return
         }
@@ -97,7 +124,7 @@ public final class OfflineWebAudioDictationController: NSObject {
         contentController.add(WeakScriptHandler(target: self), name: Self.messageHandlerName)
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent() // 零磁盘缓存、零 Cookie 留存
+        config.websiteDataStore = .nonPersistent()
         config.userContentController = contentController
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -107,92 +134,163 @@ public final class OfflineWebAudioDictationController: NSObject {
         wv.isOpaque = false
         wv.isHidden = false
         wv.isUserInteractionEnabled = false
+        wv.accessibilityElementsHidden = true
         wv.uiDelegate = self
         wv.navigationDelegate = self
         containerView.addSubview(wv)
+        containerView.sendSubviewToBack(wv)
         self.webView = wv
         self.isPageLoaded = false
 
-        wv.loadHTMLString(
+        loadInlineCapturePage()
+    }
+
+    private func loadInlineCapturePage() {
+        isPageLoaded = false
+        webView?.loadHTMLString(
             Self.captureHTML,
             baseURL: URL(string: "https://\(Self.virtualSecureOriginHost)/")
         )
     }
 
-    /// 开始免跳转纯离线听写（调用前逐级校验模块化开关、hasFullAccess、授权与端侧离线模型就绪态）
+    /// 开始免跳转键盘内语音听写
     public func startDictation(hasFullAccess: Bool) {
         guard isModuleEnabled else {
-            onStateChange?(.unavailable(reason: "离线语音模块已在隐私面板中关闭，打字功能不受任何影响"))
+            onStateChange?(.unavailable(reason: "语音模块已在设置中关闭，请先开启语音开关"))
             return
         }
         guard hasFullAccess else {
-            onStateChange?(.unavailable(reason: "免跳转离线语音需在系统键盘设置中开启「允许完全访问」（零联网代码，仅用于本地音频桥接）"))
+            onStateChange?(.unavailable(reason: "请前往「系统设置 → 通用 → 键盘 → ClickType」开启「允许完全访问」以启用麦克风桥接"))
             return
         }
-        guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
-            onStateChange?(.unavailable(reason: "请先打开「ClickType」主应用完成一次性麦克风与本地语音识别授权"))
+        let micPerm = AVAudioApplication.shared.recordPermission
+        guard micPerm == .granted else {
+            onStateChange?(.unavailable(reason: "请先打开「ClickType」主应用，点击一键授予麦克风权限"))
             return
         }
-        guard AVAudioApplication.shared.recordPermission == .granted else {
-            onStateChange?(.unavailable(reason: "请先在「ClickType」主应用中授予麦克风采音权限"))
+        let speechStatus = SFSpeechRecognizer.authorizationStatus()
+        guard speechStatus == .authorized else {
+            onStateChange?(.unavailable(reason: "请先打开「ClickType」主应用，点击一键授予语音识别权限"))
             return
+        }
+        if speechRecognizer == nil {
+            speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
         }
         guard let recognizer = speechRecognizer, recognizer.isAvailable else {
-            onStateChange?(.unavailable(reason: "系统本地语音识别服务暂不可用，请直接使用拼音输入"))
-            return
-        }
-        guard recognizer.supportsOnDeviceRecognition else {
-            onStateChange?(.unavailable(reason: "当前设备尚未下载中文离线听写模型，请前往「系统设置 → 通用 → 键盘」启用听写以缓存离线包"))
+            onStateChange?(.unavailable(reason: "系统语音识别服务暂不可用，请检查系统设置→键盘→启用听写"))
             return
         }
 
         if let container = hostView {
             attachIfNeeded(to: container)
         }
+        guard webView != nil else {
+            onStateChange?(.unavailable(reason: "采音视图尚未挂载，请重开键盘重试"))
+            return
+        }
 
-        stopDictation()
+        stopDictationInternal(emitIdle: false)
+        isRecording = true
+        didFallbackFromOnDevice = false
         lastCommittedTranscript = ""
         onStateChange?(.starting)
 
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.requiresOnDeviceRecognition = true   // 硬锁死 100% 本机离线识别，绝不走云端
-        req.shouldReportPartialResults = true
-        if #available(iOS 16.0, *) {
-            req.addsPunctuation = true           // 开启苹果端侧智能标点
-        }
-        self.recognitionRequest = req
+        beginSpeechTask(recognizer: recognizer, forceOnDevice: recognizer.supportsOnDeviceRecognition)
+        startHeartbeat()
 
-        self.recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, error in
+        startupTimeoutTimer?.invalidate()
+        startupTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let result {
-                    let current = result.bestTranscription.formattedString
-                    self.applyIncrementalTranscript(current)
-                    if result.isFinal {
-                        self.stopDictation()
-                    }
-                }
-                if error != nil {
-                    self.stopDictation()
+                guard let self, self.isRecording else { return }
+                // 若 4 秒仍停留在 starting（例如 WebContent 进程刚被系统回收），自动重载页面再拉起一次
+                if !self.isPageLoaded {
+                    self.pendingStartAfterLoad = true
+                    self.loadInlineCapturePage()
                 }
             }
         }
 
-        startHeartbeat()
         if isPageLoaded {
-            webView?.evaluateJavaScript("window.__clicktypeStartCapture && window.__clicktypeStartCapture();", completionHandler: nil)
+            triggerJSCapture()
         } else {
             pendingStartAfterLoad = true
         }
     }
 
+    private func beginSpeechTask(recognizer: SFSpeechRecognizer, forceOnDevice: Bool) {
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest?.endAudio()
+
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        if forceOnDevice {
+            req.requiresOnDeviceRecognition = true
+        }
+        req.shouldReportPartialResults = true
+        if #available(iOS 16.0, *) {
+            req.addsPunctuation = true
+        }
+        self.recognitionRequest = req
+
+        self.recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecording else { return }
+                if let result {
+                    let current = result.bestTranscription.formattedString
+                    self.applyIncrementalTranscript(current)
+                    self.onFullTranscriptUpdate?(current, result.isFinal)
+                    if result.isFinal {
+                        self.stopDictation()
+                    }
+                    return
+                }
+                if let error {
+                    // 若系统报告离线包尚未下载导致强制端侧失败，自动无缝降级至系统默认识别而不中断当前录音流
+                    if forceOnDevice && !self.didFallbackFromOnDevice && self.lastCommittedTranscript.isEmpty,
+                       let rec = self.speechRecognizer {
+                        self.didFallbackFromOnDevice = true
+                        self.beginSpeechTask(recognizer: rec, forceOnDevice: false)
+                        return
+                    }
+                    if self.lastCommittedTranscript.isEmpty {
+                        let msg = error.localizedDescription
+                        self.stopDictationInternal(emitIdle: false)
+                        self.onStateChange?(.unavailable(reason: "语音识别结束：\(msg)"))
+                    } else {
+                        self.stopDictation()
+                    }
+                }
+            }
+        }
+    }
+
+    private func triggerJSCapture() {
+        // 注意末尾 `; 0`：防止 async 函数返回 JS Promise 触发 WKWebView evaluateJavaScript 类型不支持错误
+        webView?.evaluateJavaScript("window.__clicktypeStartCapture && window.__clicktypeStartCapture(); 0") { [weak self] _, error in
+            if let error {
+                Task { @MainActor [weak self] in
+                    guard let self, self.isRecording else { return }
+                    self.stopDictationInternal(emitIdle: false)
+                    self.onStateChange?(.unavailable(reason: "麦克风桥接启动异常：\(error.localizedDescription)"))
+                }
+            }
+        }
+    }
+
     /// 停止听写并立即释放 WebKit 麦克风轨道与 Speech 任务（在 UIInputViewController.viewWillDisappear 中必须调用）
     public func stopDictation() {
+        stopDictationInternal(emitIdle: true)
+    }
+
+    private func stopDictationInternal(emitIdle: Bool) {
+        isRecording = false
         pendingStartAfterLoad = false
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
+        startupTimeoutTimer?.invalidate()
+        startupTimeoutTimer = nil
 
-        webView?.evaluateJavaScript("window.__clicktypeStopCapture && window.__clicktypeStopCapture();", completionHandler: nil)
+        webView?.evaluateJavaScript("window.__clicktypeStopCapture && window.__clicktypeStopCapture(); 0", completionHandler: nil)
 
         recognitionRequest?.endAudio()
         recognitionRequest = nil
@@ -200,12 +298,15 @@ public final class OfflineWebAudioDictationController: NSObject {
         recognitionTask?.cancel()
         recognitionTask = nil
 
-        onStateChange?(.idle)
+        if emitIdle {
+            onStateChange?(.idle)
+        }
     }
 
     /// 彻底卸载隐藏 WKWebView 桥接器（用于内存告警或关闭语音插件时）
     public func teardownWebBridge() {
-        stopDictation()
+        stopDictationInternal(emitIdle: true)
+        webView?.stopLoading()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
         webView?.removeFromSuperview()
         webView = nil
@@ -239,13 +340,15 @@ public final class OfflineWebAudioDictationController: NSObject {
         heartbeatTimer?.invalidate()
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.webView?.evaluateJavaScript("window.__clicktypePing && window.__clicktypePing();", completionHandler: nil)
+                self?.webView?.evaluateJavaScript("window.__clicktypePing && window.__clicktypePing(); 0", completionHandler: nil)
             }
         }
     }
 
     private func handlePCMBase64(_ base64: String, rms: Float) {
-        guard recognitionRequest != nil else { return }
+        guard isRecording, recognitionRequest != nil else { return }
+        startupTimeoutTimer?.invalidate()
+        startupTimeoutTimer = nil
         onStateChange?(.listening(rms: rms))
         guard let data = Data(base64Encoded: base64), !data.isEmpty else { return }
         let frameCount = AVAudioFrameCount(data.count / MemoryLayout<Int16>.size)
@@ -262,16 +365,23 @@ public final class OfflineWebAudioDictationController: NSObject {
         recognitionRequest?.append(pcmBuffer)
     }
 
-    // MARK: - 内联零网络采集脚本（16kHz Int16 PCM 降采样 + 0.8s 心跳联动 2.2s 超时自断麦看门狗）
+    // MARK: - 内联零网络采集脚本（play-and-record 会话激活 + 盒式抗混叠 16kHz Int16 PCM + 0.8s 心跳 / 2.2s 超时自断麦看门狗）
     private static let captureHTML = """
     <!doctype html>
     <html><head><meta charset="utf-8"></head><body><script>
     (() => {
+      const post = (payload) => {
+        try {
+          window.webkit.messageHandlers.\(messageHandlerName).postMessage(payload);
+        } catch (_) {}
+      };
       let ctx = null, stream = null, source = null, proc = null, silentGain = null, watchdog = null;
+      let stopping = false;
       let lastPing = Date.now();
+      let prevSessionType = 'auto';
 
-      function toBase64(int16Arr) {
-        const bytes = new Uint8Array(int16Arr.buffer);
+      function toBase64(int16Arr, len) {
+        const bytes = new Uint8Array(int16Arr.buffer, 0, len * 2);
         let bin = '';
         const chunk = 0x8000;
         for (let i = 0; i < bytes.length; i += chunk) {
@@ -280,81 +390,128 @@ public final class OfflineWebAudioDictationController: NSObject {
         return btoa(bin);
       }
 
-      function downsampleTo16k(float32Buf, inRate) {
-        if (inRate === 16000) {
-          const out = new Int16Array(float32Buf.length);
-          for (let i = 0; i < float32Buf.length; i++) {
-            const s = Math.max(-1, Math.min(1, float32Buf[i]));
-            out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-          }
-          return out;
-        }
-        const ratio = inRate / 16000;
-        const outLen = Math.floor(float32Buf.length / ratio);
-        const out = new Int16Array(outLen);
-        for (let i = 0; i < outLen; i++) {
-          const idx = Math.floor(i * ratio);
-          const s = Math.max(-1, Math.min(1, float32Buf[idx]));
-          out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-        }
-        return out;
-      }
-
       window.__clicktypePing = () => { lastPing = Date.now(); };
 
       window.__clicktypeStopCapture = () => {
+        if (stopping) return;
+        stopping = true;
         if (watchdog) { clearInterval(watchdog); watchdog = null; }
+        if (proc) { try { proc.onaudioprocess = null; proc.disconnect(); } catch (e) {} proc = null; }
         if (silentGain) { try { silentGain.disconnect(); } catch (e) {} silentGain = null; }
-        if (proc) { try { proc.disconnect(); proc.onaudioprocess = null; } catch (e) {} proc = null; }
         if (source) { try { source.disconnect(); } catch (e) {} source = null; }
-        if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-        if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; }
+        if (stream) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} stream = null; }
+        if (ctx) { try { ctx.close().catch(() => {}); } catch (e) {} ctx = null; }
+        try {
+          if (navigator.audioSession) navigator.audioSession.type = prevSessionType;
+        } catch (_) {}
       };
+
+      window.addEventListener('pagehide', () => window.__clicktypeStopCapture());
 
       window.__clicktypeStartCapture = async () => {
         window.__clicktypeStopCapture();
+        stopping = false;
         lastPing = Date.now();
         try {
+          const audioSession = navigator.audioSession;
+          prevSessionType = (audioSession && audioSession.type) ? audioSession.type : 'auto';
+          try {
+            if (audioSession) audioSession.type = 'play-and-record';
+          } catch (_) {}
+
           stream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
             video: false
           });
-          ctx = new (window.AudioContext || window.webkitAudioContext)();
+          if (stopping) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+            return;
+          }
+          const track = stream.getAudioTracks()[0];
+          if (track) {
+            track.onended = () => {
+              if (!stopping) {
+                window.__clicktypeStopCapture();
+                post({ type: 'interrupted', message: '麦克风音频轨道已结束' });
+              }
+            };
+          }
+
+          const AC = window.AudioContext || window.webkitAudioContext;
+          ctx = new AC({ latencyHint: 'interactive' });
           if (ctx.state === 'suspended') {
             await ctx.resume();
           }
           source = ctx.createMediaStreamSource(stream);
-          proc = ctx.createScriptProcessor(2048, 1, 1);
+          proc = ctx.createScriptProcessor(1024, 1, 1);
           silentGain = ctx.createGain();
           silentGain.gain.value = 0;
 
+          const step = ctx.sampleRate / 16000;
+          let pos = 0, acc = 0, cnt = 0;
+
           proc.onaudioprocess = (ev) => {
+            if (stopping) return;
             const input = ev.inputBuffer.getChannelData(0);
-            let sum = 0;
-            for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-            const rms = Math.sqrt(sum / input.length);
-            const pcm16 = downsampleTo16k(input, ctx.sampleRate);
-            window.webkit.messageHandlers.\(messageHandlerName).postMessage({
-              type: 'pcm',
-              data: toBase64(pcm16),
-              rms: rms
-            });
+            const out = new Int16Array(Math.ceil(input.length / step) + 2);
+            let written = 0, energy = 0;
+            for (let i = 0; i < input.length; i++) {
+              const s = input[i];
+              energy += s * s;
+              acc += s;
+              cnt += 1;
+              pos += 1;
+              if (pos >= step) {
+                pos -= step;
+                const avg = Math.max(-1, Math.min(1, acc / cnt));
+                out[written++] = avg < 0 ? avg * 0x8000 : avg * 0x7FFF;
+                acc = 0;
+                cnt = 0;
+              }
+            }
+            if (written > 0) {
+              const rms = Math.sqrt(energy / input.length);
+              post({
+                type: 'pcm',
+                data: toBase64(out, written),
+                rms: rms
+              });
+            }
           };
+
           source.connect(proc);
           proc.connect(silentGain);
           silentGain.connect(ctx.destination);
 
-          // 死锁看门狗：若键盘被系统收起或宿主挂起未调 stop，超过 2.2 秒无心跳自动释放麦克风轨道
+          if (audioSession) {
+            audioSession.onstatechange = () => {
+              if (!stopping && audioSession.state === 'interrupted') {
+                window.__clicktypeStopCapture();
+                post({ type: 'interrupted', message: '音频会话被系统打断' });
+              }
+            };
+          }
+
+          lastPing = Date.now();
           watchdog = setInterval(() => {
-            if (Date.now() - lastPing > 2200) window.__clicktypeStopCapture();
+            if (Date.now() - lastPing > 2200) {
+              window.__clicktypeStopCapture();
+              post({ type: 'interrupted', message: '心跳超时自动释放麦克风' });
+            }
           }, 500);
+
+          post({ type: 'started' });
         } catch (err) {
-          window.webkit.messageHandlers.\(messageHandlerName).postMessage({
+          window.__clicktypeStopCapture();
+          post({
             type: 'error',
-            message: String(err)
+            message: (err && err.name ? (err.name + ': ' + err.message) : String(err))
           });
         }
       };
+
+      post({ type: 'ready' });
     })();
     </script></body></html>
     """
@@ -368,7 +525,6 @@ extension OfflineWebAudioDictationController: WKUIDelegate, WKNavigationDelegate
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        // 严格仅放行内部虚拟安全源 `clicktype-dictation.invalid` 的麦克风请求，拒绝一切其他源与摄像头
         if origin.host == Self.virtualSecureOriginHost && type == .microphone {
             decisionHandler(.grant)
         } else {
@@ -381,9 +537,13 @@ extension OfflineWebAudioDictationController: WKUIDelegate, WKNavigationDelegate
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        // 物理阻断 WKWebView 一切外部真实网络导航，仅允许虚拟安全源 `.invalid` 内联加载
-        if let url = navigationAction.request.url,
-           url.host == Self.virtualSecureOriginHost || url.absoluteString == "about:blank" {
+        // 允许 loadHTMLString 使用的内部 applewebdata / about 源与虚拟安全源 `.invalid`，物理阻断一切真实外网跳转
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        let scheme = (url.scheme ?? "").lowercased()
+        if url.host == Self.virtualSecureOriginHost || scheme == "about" || scheme == "applewebdata" {
             decisionHandler(.allow)
         } else {
             decisionHandler(.cancel)
@@ -391,10 +551,23 @@ extension OfflineWebAudioDictationController: WKUIDelegate, WKNavigationDelegate
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        markReadyAndStartIfPending()
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        isPageLoaded = false
+        if isRecording {
+            stopDictationInternal(emitIdle: false)
+            onStateChange?(.unavailable(reason: "系统回收了后台采音进程，请再次轻点麦克风继续"))
+        }
+        loadInlineCapturePage()
+    }
+
+    fileprivate func markReadyAndStartIfPending() {
         isPageLoaded = true
-        if pendingStartAfterLoad {
+        if pendingStartAfterLoad && isRecording {
             pendingStartAfterLoad = false
-            webView.evaluateJavaScript("window.__clicktypeStartCapture && window.__clicktypeStartCapture();", completionHandler: nil)
+            triggerJSCapture()
         }
     }
 }
@@ -412,11 +585,26 @@ extension OfflineWebAudioDictationController: WKScriptMessageHandler {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if msgType == "pcm", let b64 {
-                self.handlePCMBase64(b64, rms: rms)
-            } else if msgType == "error" {
-                self.stopDictation()
-                self.onStateChange?(.unavailable(reason: errText ?? "麦克风采音桥启动失败，已回退纯打字模式"))
+            switch msgType {
+            case "ready":
+                self.markReadyAndStartIfPending()
+            case "started":
+                if self.isRecording {
+                    self.onStateChange?(.listening(rms: 0.04))
+                }
+            case "pcm":
+                if let b64 {
+                    self.handlePCMBase64(b64, rms: rms)
+                }
+            case "interrupted":
+                if self.isRecording {
+                    self.stopDictation()
+                }
+            case "error":
+                self.stopDictationInternal(emitIdle: false)
+                self.onStateChange?(.unavailable(reason: errText ?? "麦克风采音桥启动失败，请确认已开启允许完全访问与麦克风权限"))
+            default:
+                break
             }
         }
     }

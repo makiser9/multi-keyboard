@@ -33,6 +33,10 @@ void pk_engine_set_shuangpin(PKEngine* engine, bool enabled) {
     if (engine) engine->decoder.set_shuangpin(enabled);
 }
 
+void pk_engine_set_t9(PKEngine* engine, bool enabled) {
+    if (engine) engine->decoder.set_t9(enabled);
+}
+
 void pk_engine_set_fuzzy(PKEngine* engine, bool enabled) {
     if (engine) engine->decoder.set_fuzzy(enabled);
 }
@@ -44,6 +48,22 @@ void pk_engine_set_learning_enabled(PKEngine* engine, bool enabled) {
 void pk_engine_set_context(PKEngine* engine, const char* prev_word_utf8) {
     if (!engine) return;
     engine->decoder.set_context(prev_word_utf8 ? std::string_view(prev_word_utf8) : std::string_view{});
+}
+
+size_t pk_engine_t9_syllable_count(const PKEngine* engine) {
+    return engine ? engine->decoder.t9_syllable_count() : 0;
+}
+
+const char* pk_engine_get_t9_syllable(const PKEngine* engine, size_t index) {
+    return engine ? engine->decoder.get_t9_syllable(index) : "";
+}
+
+bool pk_engine_select_t9_syllable(PKEngine* engine, size_t index) {
+    return engine ? engine->decoder.select_t9_syllable(index) : false;
+}
+
+int32_t pk_engine_selected_t9_syllable_index(const PKEngine* engine) {
+    return engine ? engine->decoder.selected_t9_syllable_index() : 0;
 }
 
 void pk_engine_push_key(

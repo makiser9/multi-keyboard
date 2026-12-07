@@ -33,6 +33,8 @@
 		A2000010 /* viterbi_decoder.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000010; };
 		A2000011 /* purekey_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000011; };
 		A2000012 /* clicktype.pkdict in Resources */ = {isa = PBXBuildFile; fileRef = B1000012; };
+		A2000013 /* ClickTypeOfflineAuxEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000007; };
+		A2000014 /* FullCoverPanelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000008; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -82,6 +84,8 @@
 		B2000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/OfflineWebAudioDictation.swift; sourceTree = "<group>"; };
 		B2000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = ClickTypeKeyboard/Info.plist; sourceTree = "<group>"; };
 		B2000006 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClickTypeKeyboard/ClickTypeKeyboard.entitlements; sourceTree = "<group>"; };
+		B2000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/ClickTypeOfflineAuxEngines.swift; sourceTree = "<group>"; };
+		B2000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/FullCoverPanelsView.swift; sourceTree = "<group>"; };
 
 		C1000001 /* ClickTypeApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClickTypeApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1000002 /* ClickTypeKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ClickTypeKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -92,7 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				B1000001, B1000002, B1000003, B1000004, B1000014, B1000015,
-				B2000001, B2000002, B2000003, B2000004, B2000005, B2000006,
+				B2000001, B2000002, B2000003, B2000004, B2000005, B2000006, B2000007, B2000008,
 				B1000005, B1000006, B1000013,
 				B1000007, B1000008, B1000009, B1000010, B1000011, B1000012,
 				C1000001, C1000002,
@@ -180,7 +184,7 @@
 		P2000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A2000001, A2000002, A2000003, A2000004, A2000005, A2000006, A2000007, A2000008, A2000009, A2000010, A2000011);
+			files = (A2000001, A2000002, A2000003, A2000004, A2000005, A2000006, A2000007, A2000008, A2000009, A2000010, A2000011, A2000013, A2000014);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */

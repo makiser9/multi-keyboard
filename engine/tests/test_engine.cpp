@@ -172,6 +172,66 @@ int main(int argc, char** argv) {
     assert(std::strstr(exp_buf, "纯端侧推理\tchunduance") != nullptr);
     std::printf("  [PASS] User WAL & TSV Import/Export verified\n");
 
+    // 6. WeChat IME Spec T9 9-key Dynamic Resegmentation & Left Syllable Filter List
+    pk_engine_set_t9(eng, true);
+
+    // 6a. Single digit `5` (JKL) -> non-empty candidates & l/j/k syllable filter (matches spec S1: 按 5 出 'l')
+    type_sequence(eng, "5");
+    auto c_t9_5 = collect_words(eng);
+    assert(!c_t9_5.empty());
+    assert(pk_engine_t9_syllable_count(eng) == 3);
+    assert(std::string(pk_engine_get_t9_syllable(eng, 0)) == "l");
+    assert(pk_engine_backspace(eng));
+    assert(pk_engine_t9_syllable_count(eng) == 0);
+
+    // 6b. `93` -> preedit `ye`, top candidate `也`, syllable filter `["ye","ze","w","x"]`
+    type_sequence(eng, "93");
+    auto c_t9_93 = collect_words(eng);
+    assert(!c_t9_93.empty() && c_t9_93[0] == "也" && contains_word(c_t9_93, "we"));
+    assert(pk_engine_t9_syllable_count(eng) == 4);
+    assert(std::string(pk_engine_get_t9_syllable(eng, 0)) == "ye");
+    assert(std::string(pk_engine_get_t9_syllable(eng, 1)) == "ze");
+    assert(std::string(pk_engine_get_t9_syllable(eng, 2)) == "w");
+    assert(std::string(pk_engine_get_t9_syllable(eng, 3)) == "x");
+
+    // 6c. Continue `4` (`934`) -> first syllable dynamically resegments from `ye` to `wei`!
+    type_sequence(eng, "4");
+    assert(pk_engine_t9_syllable_count(eng) >= 4);
+    assert(std::string(pk_engine_get_t9_syllable(eng, 0)) == "wei");
+    assert(std::string(pk_engine_get_t9_syllable(eng, 1)) == "zei");
+    assert(std::string(pk_engine_get_t9_syllable(eng, 2)) == "ye");
+    assert(std::string(pk_engine_get_t9_syllable(eng, 3)) == "ze");
+
+    // 6d. Continue `946` (`934946`) -> `wei'xin` -> `微信`, `威信`, `违心`, `唯心`
+    type_sequence(eng, "946");
+    auto c_t9_wx = collect_words(eng);
+    assert(!c_t9_wx.empty() && c_t9_wx[0] == "微信");
+    assert(contains_word(c_t9_wx, "违心") && contains_word(c_t9_wx, "威信") && contains_word(c_t9_wx, "唯心"));
+
+    // 6e. Continue `7487832` (`9349467487832`) -> `wei'xin'shu'ru'fa` -> #1 `微信输入法`
+    type_sequence(eng, "7487832");
+    auto c_t9_wxsrf = collect_words(eng);
+    assert(!c_t9_wxsrf.empty() && c_t9_wxsrf[0] == "微信输入法");
+    assert(std::string(pk_engine_segmented_pinyin(eng)) == "wei'xin'shu'ru'fa");
+    std::printf("  [PASS] T9 Dynamic Resegmentation: 93->%s (ye), 934946->%s, 9349467487832->%s (%s)\n",
+                c_t9_93[0].c_str(), c_t9_wx[0].c_str(), c_t9_wxsrf[0].c_str(), pk_engine_segmented_pinyin(eng));
+    pk_engine_reset(eng);
+
+    // 6f. `486` -> syllable filter `["gun","guo","hun","huo",...]` + manual filter lock test
+    type_sequence(eng, "486");
+    assert(pk_engine_t9_syllable_count(eng) >= 4);
+    int hun_idx = -1;
+    for (size_t i = 0; i < pk_engine_t9_syllable_count(eng); ++i) {
+        if (std::string(pk_engine_get_t9_syllable(eng, i)) == "hun") hun_idx = static_cast<int>(i);
+    }
+    assert(hun_idx >= 0);
+    assert(pk_engine_select_t9_syllable(eng, static_cast<size_t>(hun_idx)));
+    assert(pk_engine_selected_t9_syllable_index(eng) == hun_idx);
+    assert(std::string(pk_engine_segmented_pinyin(eng)) == "hun");
+    std::printf("  [PASS] T9 Syllable Filter Lock: 486 locked 'hun' -> #1=%s\n", collect_words(eng)[0].c_str());
+    pk_engine_set_t9(eng, false);
+    pk_engine_reset(eng);
+
     pk_engine_destroy(eng);
     ::unlink(wal_path.c_str());
     std::printf("====================================================\n");

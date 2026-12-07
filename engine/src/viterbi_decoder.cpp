@@ -36,9 +36,23 @@ bool ViterbiDecoder::open_user_store(const char* wal_path) {
 }
 
 void ViterbiDecoder::set_shuangpin(bool enabled) {
+    if (enabled && t9_enabled_) {
+        t9_enabled_ = false;
+        reset();
+    }
     if (shuangpin_enabled_ != enabled) {
         shuangpin_enabled_ = enabled;
         if (!raw_keys_.empty()) redecode();
+    }
+}
+
+void ViterbiDecoder::set_t9(bool enabled) {
+    if (enabled && shuangpin_enabled_) {
+        shuangpin_enabled_ = false;
+    }
+    if (t9_enabled_ != enabled) {
+        t9_enabled_ = enabled;
+        reset();
     }
 }
 
@@ -67,6 +81,21 @@ void ViterbiDecoder::push_key(char key, float norm_x, float norm_y, float key_w,
     if (key >= 'A' && key <= 'Z') {
         key = static_cast<char>(key - 'A' + 'a');
     }
+    if (t9_enabled_) {
+        if (key == '1') {
+            if (raw_keys_.empty() || raw_keys_.back() == '\'') return;
+            key = '\'';
+        }
+        if (!((key >= '2' && key <= '9') || (key >= 'a' && key <= 'z') || key == '\'')) {
+            return;
+        }
+        locked_t9_syllable_.clear();
+        selected_t9_index_ = 0;
+        raw_keys_.push_back(key);
+        touches_.push_back(TouchKeySample{key, {}, 0});
+        redecode();
+        return;
+    }
     if (!((key >= 'a' && key <= 'z') || key == '\'')) {
         return;
     }
@@ -79,8 +108,11 @@ bool ViterbiDecoder::backspace() {
     if (raw_keys_.empty()) return false;
     raw_keys_.pop_back();
     if (!touches_.empty()) touches_.pop_back();
+    locked_t9_syllable_.clear();
+    selected_t9_index_ = 0;
     if (raw_keys_.empty()) {
         segmented_preview_.clear();
+        t9_syllables_.clear();
         populate_next_word_predictions();
     } else {
         redecode();
@@ -93,6 +125,28 @@ void ViterbiDecoder::reset() {
     touches_.clear();
     segmented_preview_.clear();
     candidates_.clear();
+    t9_syllables_.clear();
+    locked_t9_syllable_.clear();
+    selected_t9_index_ = 0;
+}
+
+const char* ViterbiDecoder::get_t9_syllable(size_t index) const noexcept {
+    if (index >= t9_syllables_.size()) return "";
+    return t9_syllables_[index].c_str();
+}
+
+bool ViterbiDecoder::select_t9_syllable(size_t index) {
+    if (!t9_enabled_ || raw_keys_.empty()) return false;
+    if (index >= t9_syllables_.size()) {
+        locked_t9_syllable_.clear();
+        selected_t9_index_ = 0;
+        redecode();
+        return true;
+    }
+    locked_t9_syllable_ = t9_syllables_[index];
+    selected_t9_index_ = static_cast<int32_t>(index);
+    redecode();
+    return true;
 }
 
 bool ViterbiDecoder::get_candidate(size_t index, PKCandidateOut& out) const noexcept {
@@ -136,11 +190,14 @@ size_t ViterbiDecoder::select_candidate(size_t index, char* committed_buf, size_
     } else {
         touches_.clear();
     }
+    locked_t9_syllable_.clear();
+    selected_t9_index_ = 0;
 
     if (!raw_keys_.empty()) {
         redecode();
     } else {
         segmented_preview_.clear();
+        t9_syllables_.clear();
         populate_next_word_predictions();
     }
 
@@ -295,6 +352,103 @@ void ViterbiDecoder::redecode() {
                         }
                     }
                 }
+            }
+            continue;
+        }
+
+        if (t9_enabled_) {
+            if (i == 0) {
+                algebra_.collect_t9_prefix_syllables(raw_keys_, t9_syllables_);
+            }
+            struct T9Node {
+                int state = 0;
+                std::string py;
+            };
+            std::vector<T9Node> frontier;
+            frontier.push_back(T9Node{0, ""});
+            const size_t max_j = std::min<size_t>(n, i + 16);
+
+            for (size_t j = i + 1; j <= max_j; ++j) {
+                const char d = raw_keys_[j - 1];
+                std::string_view letters;
+                char single_buf[2] = {d, '\0'};
+                if (d == '\'') {
+                    letters = "'";
+                } else if (d >= '2' && d <= '9') {
+                    letters = SpellingAlgebra::t9_letters(d);
+                } else {
+                    letters = std::string_view(single_buf, 1);
+                }
+
+                std::vector<T9Node> next_f;
+                next_f.reserve(frontier.size() * 3);
+                for (const auto& cur_n : frontier) {
+                    const size_t pos = cur_n.py.size();
+                    for (char ch : letters) {
+                        if (i == 0 && !locked_t9_syllable_.empty()) {
+                            if (pos < locked_t9_syllable_.size() && ch != locked_t9_syllable_[pos]) {
+                                continue;
+                            }
+                        }
+                        const int nxt = dict_.step_state(cur_n.state, ch);
+                        if (nxt >= 0 && next_f.size() < 160) {
+                            T9Node nn{nxt, cur_n.py};
+                            nn.py.push_back(ch);
+                            next_f.push_back(std::move(nn));
+                        }
+                    }
+                }
+
+                if (d != '\'') {
+                    bool any_exact_at_j = false;
+                    for (const auto& nn : next_f) {
+                        const PostingView pv = dict_.postings_at_state(nn.state);
+                        if (pv.count == 0) continue;
+                        const bool has_apo = (nn.py.find('\'') != std::string::npos);
+
+                        if (i == 0 && !locked_t9_syllable_.empty()) {
+                            // Verify each posting's canonical first syllable matches `locked_t9_syllable_`
+                            for (uint16_t k = 0; k < pv.count; ++k) {
+                                const auto& post = pv.data[k];
+                                if (post.entry_flags & kEntryAbbr) continue;
+                                std::string_view can_py(dict_.pinyin_cstr(post.word_id));
+                                const size_t ap = can_py.find('\'');
+                                std::string_view first_s = (ap == std::string_view::npos) ? can_py : can_py.substr(0, ap);
+                                const bool match = (locked_t9_syllable_.size() == 1)
+                                    ? (!first_s.empty() && first_s[0] == locked_t9_syllable_[0])
+                                    : (first_s == locked_t9_syllable_);
+                                if (match) {
+                                    PostingView one_pv{&post, 1, pv.key_flags};
+                                    add_posting_edges(i, j, nn.py, one_pv, 0.0f, false, has_apo, {});
+                                    any_exact_at_j = true;
+                                }
+                            }
+                        } else {
+                            add_posting_edges(i, j, nn.py, pv, 0.0f, false, has_apo, {});
+                            any_exact_at_j = true;
+                        }
+                    }
+
+                    // Trailing 1-2 incomplete T9 digits at end of composition (`5` -> j/k/l, `9349` -> wei + x...)
+                    if (j == n && (j - i) <= 2 && !any_exact_at_j) {
+                        size_t pref_added = 0;
+                        for (const auto& nn : next_f) {
+                            if (pref_added >= 6) break;
+                            std::vector<int> pstates;
+                            dict_.prefix_collect(nn.py, 2, pstates);
+                            for (int pst : pstates) {
+                                const PostingView ppv = dict_.postings_at_state(pst);
+                                if (ppv.count > 0) {
+                                    add_posting_edges(i, j, nn.py, ppv, -2.5f, false, false, nn.py);
+                                    ++pref_added;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                frontier = std::move(next_f);
+                if (frontier.empty()) break;
             }
             continue;
         }
@@ -543,45 +697,87 @@ void ViterbiDecoder::redecode() {
         }
     }
 
-    // Full-span exact lookup (homophone phrases, modeless English, and abbreviations)
-    std::string lookup_full = raw_keys_;
-    if (shuangpin_enabled_) {
-        std::string sp_full, sp_seg;
-        if (algebra_.expand_xiaohe_span(raw_keys_, sp_full, sp_seg)) {
-            lookup_full = sp_full;
+    // Sync T9 top active syllable with N-best #1 decoding when user hasn't manually locked a filter syllable
+    if (t9_enabled_ && locked_t9_syllable_.empty() && !n_best.empty() && !n_best[0].sylls.empty() && !t9_syllables_.empty()) {
+        std::string_view s0 = n_best[0].sylls[0];
+        const size_t ap = s0.find('\'');
+        std::string first_syll(ap == std::string_view::npos ? s0 : s0.substr(0, ap));
+        auto it = std::find(t9_syllables_.begin(), t9_syllables_.end(), first_syll);
+        if (it != t9_syllables_.end() && it != t9_syllables_.begin()) {
+            std::string chosen = std::move(*it);
+            t9_syllables_.erase(it);
+            t9_syllables_.insert(t9_syllables_.begin(), std::move(chosen));
         }
+        selected_t9_index_ = 0;
     }
-    const PostingView full_pv = dict_.exact_lookup(lookup_full);
-    for (uint16_t k = 0; k < full_pv.count; ++k) {
-        const auto& post = full_pv.data[k];
-        const std::string_view w_sv = dict_.word_str(post.word_id);
-        const bool is_en = (post.entry_flags & kEntryEnglish) != 0;
 
-        float bg_boost = 0.0f;
-        if (last_committed_wid_ >= 0) {
-            float blp = 0.0f;
-            if (dict_.lookup_bigram(static_cast<uint32_t>(last_committed_wid_), post.word_id, blp)) {
-                bg_boost = (4.25f + blp) * 6.0f;
+    // Full-span exact lookup (homophone phrases, modeless English, and abbreviations)
+    if (t9_enabled_) {
+        std::unordered_set<std::string> visited_t9_keys;
+        for (const auto& e : dag[0]) {
+            if (e.is_sep || e.to != n || e.raw_key.empty()) continue;
+            if (!visited_t9_keys.insert(e.raw_key).second) continue;
+            const PostingView tpv = dict_.exact_lookup(e.raw_key);
+            for (uint16_t k = 0; k < tpv.count && k < 12; ++k) {
+                const auto& post = tpv.data[k];
+                if (post.entry_flags & kEntryAbbr) continue;
+                const std::string_view w_sv = dict_.word_str(post.word_id);
+                const bool is_en = (post.entry_flags & kEntryEnglish) != 0;
+                if (!locked_t9_syllable_.empty()) {
+                    std::string_view can_py(dict_.pinyin_cstr(post.word_id));
+                    const size_t ap = can_py.find('\'');
+                    std::string_view first_s = (ap == std::string_view::npos) ? can_py : can_py.substr(0, ap);
+                    const bool match = (locked_t9_syllable_.size() == 1)
+                        ? (!first_s.empty() && first_s[0] == locked_t9_syllable_[0])
+                        : (first_s == locked_t9_syllable_);
+                    if (!match) continue;
+                }
+                const float base_lp = dict_.unigram_logp(post.q_weight);
+                const float u_boost = user_store_.get_decayed_boost(e.raw_key, w_sv) * 8.0f;
+                const float rank = (is_en ? 155.0f : 184.0f) + base_lp * 1.5f - static_cast<float>(k) * 2.5f + u_boost;
+                push_cand(w_sv, e.raw_key, static_cast<uint16_t>(n), rank, is_en);
             }
         }
-        const float u_boost = user_store_.get_decayed_boost(lookup_full, w_sv) * 8.0f;
-
-        // Parallel Modeless English scoring: promote clean English match if Chinese path is empty or fragmented single chars
-        float base_rank = 186.0f - static_cast<float>(k) * 3.5f + bg_boost + u_boost;
-        if (is_en) {
-            const bool fragmented_cn = n_best.empty() || (
-                n_best[0].words.size() >= 2 &&
-                std::all_of(n_best[0].words.begin(), n_best[0].words.end(), [](const WordStep& ws) {
-                    return utf8_codepoint_count(ws.word) == 1;
-                })
-            );
-            base_rank = fragmented_cn ? 228.0f : 172.0f;
+    } else {
+        std::string lookup_full = raw_keys_;
+        if (shuangpin_enabled_) {
+            std::string sp_full, sp_seg;
+            if (algebra_.expand_xiaohe_span(raw_keys_, sp_full, sp_seg)) {
+                lookup_full = sp_full;
+            }
         }
-        push_cand(w_sv, lookup_full, static_cast<uint16_t>(n), base_rank, is_en);
+        const PostingView full_pv = dict_.exact_lookup(lookup_full);
+        for (uint16_t k = 0; k < full_pv.count; ++k) {
+            const auto& post = full_pv.data[k];
+            const std::string_view w_sv = dict_.word_str(post.word_id);
+            const bool is_en = (post.entry_flags & kEntryEnglish) != 0;
+
+            float bg_boost = 0.0f;
+            if (last_committed_wid_ >= 0) {
+                float blp = 0.0f;
+                if (dict_.lookup_bigram(static_cast<uint32_t>(last_committed_wid_), post.word_id, blp)) {
+                    bg_boost = (4.25f + blp) * 6.0f;
+                }
+            }
+            const float u_boost = user_store_.get_decayed_boost(lookup_full, w_sv) * 8.0f;
+
+            // Parallel Modeless English scoring: promote clean English match if Chinese path is empty or fragmented single chars
+            float base_rank = 186.0f - static_cast<float>(k) * 3.5f + bg_boost + u_boost;
+            if (is_en) {
+                const bool fragmented_cn = n_best.empty() || (
+                    n_best[0].words.size() >= 2 &&
+                    std::all_of(n_best[0].words.begin(), n_best[0].words.end(), [](const WordStep& ws) {
+                        return utf8_codepoint_count(ws.word) == 1;
+                    })
+                );
+                base_rank = fragmented_cn ? 228.0f : 172.0f;
+            }
+            push_cand(w_sv, lookup_full, static_cast<uint16_t>(n), base_rank, is_en);
+        }
     }
 
     // Prefix completion (Ouyang 2017)
-    if (!shuangpin_enabled_ && raw_keys_.find('\'') == std::string::npos && raw_keys_.size() >= 2) {
+    if (!shuangpin_enabled_ && !t9_enabled_ && raw_keys_.find('\'') == std::string::npos && raw_keys_.size() >= 2) {
         std::vector<int> pref_states;
         dict_.prefix_collect(raw_keys_, 6, pref_states);
         for (size_t idx = 0; idx < pref_states.size(); ++idx) {
@@ -610,8 +806,10 @@ void ViterbiDecoder::redecode() {
         }
     }
 
-    // Literal OOV fallback
-    push_cand(clean_full, clean_full, static_cast<uint16_t>(n), 20.0f, true);
+    // Literal OOV fallback (only for letter keyboards, or when T9 has zero lexical matches)
+    if (!t9_enabled_ || pool.empty()) {
+        push_cand(clean_full, clean_full, static_cast<uint16_t>(n), 20.0f, true);
+    }
 
     std::sort(pool.begin(), pool.end(), [](const ScoredCand& a, const ScoredCand& b) {
         return a.rank_score > b.rank_score;

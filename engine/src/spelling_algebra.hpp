@@ -53,6 +53,12 @@ public:
     // Lookup key center in normalized [0, 1] x [0, 1] 26-key space (helpful for tests & iOS touch mapping)
     static bool key_center(char key, float& out_cx, float& out_cy) noexcept;
 
+    // T9 9-key Pinyin digit <-> letter algebra & dynamic syllable filter list
+    static std::string_view t9_letters(char digit) noexcept;
+    static char t9_digit_for_letter(char ch) noexcept;
+    static bool matches_t9_digits(std::string_view pinyin, std::string_view digits) noexcept;
+    void collect_t9_prefix_syllables(std::string_view digits, std::vector<std::string>& out) const;
+
 private:
     // 26*26 flat lookup table: (c1 - 'a') * 26 + (c2 - 'a') -> full Mandarin syllable (or empty)
     std::array<std::string, 676> xiaohe_pair_table_{};

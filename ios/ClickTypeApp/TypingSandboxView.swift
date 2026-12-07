@@ -6,33 +6,60 @@ struct TypingSandboxView: View {
     let showToast: (String) -> Void
 
     @State private var sandboxText: String = ""
+    @State private var selectedMode: ClickTypeKeyboardMode = ClickTypePreferences.shared.keyboardMode
     @FocusState private var editorFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶部极简离线状态栏
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 8, height: 8)
-                Text("纯本地运行 · 0 字节联网 · 双模态渐进式隐私")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.secondary)
-                Spacer()
+            // 1. 默认键盘布局一键切换条（同步 App Group 供系统键盘扩展即刻生效）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Text("默认键盘:")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+
+                    ForEach(ClickTypeKeyboardMode.allCases) { mode in
+                        let active = (selectedMode == mode)
+                        Button(mode.displayName) {
+                            selectedMode = mode
+                            ClickTypePreferences.shared.keyboardMode = mode
+                            engine.setKeyboardMode(mode)
+                            showToast("已切换为 \(mode.displayName)")
+                        }
+                        .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(active ? Color.primary : Color.secondary.opacity(0.10))
+                        .foregroundColor(active ? Color(UIColor.systemBackground) : .primary)
+                        .cornerRadius(7)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 9)
-            .background(Color.secondary.opacity(0.06))
+            .background(Color.secondary.opacity(0.05))
 
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("\(sandboxText.count) 字符")
+                HStack(spacing: 8) {
+                    Text("\(sandboxText.count) 字符 · \(selectedMode.shortBadge)")
                         .font(.system(size: 11, weight: .regular, design: .monospaced))
                         .foregroundColor(.secondary)
 
                     Spacer()
+
+                    if editorFocused {
+                        Button("收起键盘") {
+                            editorFocused = false
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.primary)
+                        .foregroundColor(Color(UIColor.systemBackground))
+                        .cornerRadius(6)
+                    }
 
                     Button("清空") {
                         sandboxText = ""
@@ -50,6 +77,7 @@ struct TypingSandboxView: View {
                             return
                         }
                         UIPasteboard.general.string = sandboxText
+                        ClickTypePreferences.shared.recordClipboardItem(sandboxText)
                         showToast("已复制到剪贴板")
                         if ClickTypePreferences.shared.autoClearClipboard {
                             let snap = sandboxText
@@ -75,21 +103,25 @@ struct TypingSandboxView: View {
                         .background(Color.clear)
 
                     if sandboxText.isEmpty {
-                        Text("点击此处唤起「ClickType」系统键盘体验秒出词与免跳转纯离线语音…\n也可点击下方快捷拼音芯片直接验证端侧 C++17 mmap 引擎。")
-                            .font(.system(size: 15))
-                            .foregroundColor(.secondary.opacity(0.65))
+                        Text("点击此处唤起「ClickType」系统键盘：\n• 左上角 CT 打开 2×4 菜单切换九宫格 / 26 键 / 手写 / 笔画 / 五笔 / 双拼 / 日韩欧\n• 顶栏「文/A」开启边写边译，「AI+」智能润色，长按空格或点语音转文字免跳转录音")
+                            .font(.system(size: 13.5))
+                            .lineSpacing(3)
+                            .foregroundColor(.secondary.opacity(0.7))
                             .padding(.top, 8)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
                     }
                 }
+                .padding(8)
+                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .cornerRadius(12)
 
-                // 引擎内联预览胶囊条（未切换到系统键盘时也可在宿主内一键验证 C++17 解码器）
+                // 引擎内联预览胶囊条
                 if !engine.candidates.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            if !engine.segmentedPinyin.isEmpty {
-                                Text(engine.segmentedPinyin)
+                            if !engine.displayPreedit.isEmpty {
+                                Text(engine.displayPreedit)
                                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
@@ -102,7 +134,7 @@ struct TypingSandboxView: View {
                                     let committed = engine.selectCandidate(at: cand.id)
                                     sandboxText += committed
                                 }
-                                .font(.system(size: 14, weight: cand.id == 0 ? .medium : .regular))
+                                .font(.system(size: 14, weight: cand.id == 0 ? .semibold : .regular))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
                                 .background(Color.secondary.opacity(cand.id == 0 ? 0.18 : 0.08))
@@ -112,18 +144,29 @@ struct TypingSandboxView: View {
                     }
                 }
 
-                // 快捷词演示芯片
+                // 快捷词演示芯片（含九宫格动态重切分 9349467487832 与 26 键整句解码验证）
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        Text("试试:")
+                        Text("引擎快测:")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
-                        ForEach(["sujian", "jintianwanshangchishenme", "xian", "nihso", "zongwen", "offline"], id: \.self) { demo in
+
+                        Button("T9: 9349467487832") {
+                            engine.setKeyboardMode(.t9Pinyin)
+                            engine.resetComposition()
+                            for ch in "9349467487832" { engine.pushKey(ch) }
+                        }
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.32), lineWidth: 1))
+
+                        ForEach(["woshishui", "jintianwanshangchishenme", "xian", "nihso", "offline"], id: \.self) { demo in
                             Button(demo) {
+                                engine.setKeyboardMode(.qwerty26)
                                 engine.resetComposition()
-                                for ch in demo {
-                                    engine.pushKey(ch)
-                                }
+                                for ch in demo { engine.pushKey(ch) }
                             }
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundColor(.secondary)
@@ -134,7 +177,10 @@ struct TypingSandboxView: View {
                     }
                 }
             }
-            .padding(18)
+            .padding(16)
+        }
+        .onAppear {
+            selectedMode = ClickTypePreferences.shared.keyboardMode
         }
     }
 }

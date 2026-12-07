@@ -8,6 +8,22 @@ public struct ClickTypeCandidate: Identifiable, Equatable {
     public let consumedKeys: Int
     public let isPrediction: Bool
     public let isEnglish: Bool
+
+    public init(
+        id: Int,
+        word: String,
+        rawKey: String = "",
+        consumedKeys: Int = 0,
+        isPrediction: Bool = false,
+        isEnglish: Bool = false
+    ) {
+        self.id = id
+        self.word = word
+        self.rawKey = rawKey
+        self.consumedKeys = consumedKeys
+        self.isPrediction = isPrediction
+        self.isEnglish = isEnglish
+    }
 }
 
 public struct ClickTypeRuntimeMetrics {
@@ -18,12 +34,22 @@ public struct ClickTypeRuntimeMetrics {
     public let customEntries: Int
 }
 
-/// Swift 零拷贝桥接封装：直接驱动 C++17 `PKEngine` (`mmap(PROT_READ)` + 音节 DAG + Viterbi N-best)
+/// Swift 零拷贝桥接封装：直接驱动 C++17 `PKEngine` (`mmap(PROT_READ)` + T9/双拼/全拼音节 DAG + Viterbi N-best)
 @MainActor
 public final class ClickTypeEngineBridge: ObservableObject {
     @Published public private(set) var candidates: [ClickTypeCandidate] = []
     @Published public private(set) var segmentedPinyin: String = ""
     @Published public private(set) var rawPinyin: String = ""
+    @Published public private(set) var t9Syllables: [String] = []
+    @Published public private(set) var selectedT9SyllableIndex: Int = 0
+
+    /// 供宿主光标 `setMarkedText` 与边写边译输入框展示的空格分隔预编辑串（如 `wei xin shu ru fa`）
+    public var displayPreedit: String {
+        if !segmentedPinyin.isEmpty {
+            return segmentedPinyin.replacingOccurrences(of: "'", with: " ")
+        }
+        return rawPinyin.replacingOccurrences(of: "'", with: " ")
+    }
 
     private var handle: OpaquePointer?
 
@@ -58,9 +84,18 @@ public final class ClickTypeEngineBridge: ObservableObject {
     public func syncPreferences() {
         guard let h = handle else { return }
         let prefs = ClickTypePreferences.shared
-        pk_engine_set_shuangpin(h, prefs.shuangpinEnabled)
-        pk_engine_set_fuzzy(h, true)
+        let mode = prefs.keyboardMode
+        pk_engine_set_t9(h, mode == .t9Pinyin)
+        pk_engine_set_shuangpin(h, mode == .shuangpin)
+        pk_engine_set_fuzzy(h, prefs.fuzzyPinyinEnabled)
         pk_engine_set_learning_enabled(h, prefs.localLearnEnabled)
+        refreshPublishedState()
+    }
+
+    public func setKeyboardMode(_ mode: ClickTypeKeyboardMode) {
+        guard let h = handle else { return }
+        pk_engine_set_t9(h, mode == .t9Pinyin)
+        pk_engine_set_shuangpin(h, mode == .shuangpin)
         refreshPublishedState()
     }
 
@@ -76,6 +111,14 @@ public final class ClickTypeEngineBridge: ObservableObject {
         guard let h = handle, let ascii = key.asciiValue else { return }
         pk_engine_push_key(h, CChar(bitPattern: ascii), normX, normY, keyW, keyH)
         refreshPublishedState()
+    }
+
+    @discardableResult
+    public func selectT9Syllable(at index: Int) -> Bool {
+        guard let h = handle else { return false }
+        let ok = pk_engine_select_t9_syllable(h, index >= 0 ? index : Int.max)
+        refreshPublishedState()
+        return ok
     }
 
     @discardableResult
@@ -160,6 +203,20 @@ public final class ClickTypeEngineBridge: ObservableObject {
         if let rawPtr = pk_engine_raw_pinyin(h) {
             rawPinyin = String(cString: rawPtr)
         }
+
+        let syllCount = Int(pk_engine_t9_syllable_count(h))
+        var syllList: [String] = []
+        syllList.reserveCapacity(syllCount)
+        for sIdx in 0..<syllCount {
+            if let sPtr = pk_engine_get_t9_syllable(h, sIdx) {
+                let s = String(cString: sPtr)
+                if !s.isEmpty {
+                    syllList.append(s)
+                }
+            }
+        }
+        t9Syllables = syllList
+        selectedT9SyllableIndex = Int(pk_engine_selected_t9_syllable_index(h))
 
         let total = Int(pk_engine_candidate_count(h))
         var nextList: [ClickTypeCandidate] = []

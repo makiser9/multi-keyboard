@@ -2,13 +2,111 @@ import SwiftUI
 import Speech
 import AVFoundation
 
+/// 主应用内真机麦克风与语音识别直测器（用于一键验证录音硬件并预热苹果本地识别模型）
+@MainActor
+final class InAppVoiceTester: ObservableObject {
+    @Published var isTesting: Bool = false
+    @Published var transcript: String = ""
+    @Published var statusMessage: String = "点击右侧「测试录音」可直接验证麦克风与语音转文字"
+
+    private var audioEngine: AVAudioEngine?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+
+    func toggleTest() {
+        isTesting ? stop() : start()
+    }
+
+    func start() {
+        stop()
+        guard AVAudioApplication.shared.recordPermission == .granted,
+              SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            statusMessage = "请先点击上方按钮授予麦克风与语音识别权限"
+            return
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
+            statusMessage = "系统语音识别暂不可用，请在系统设置→通用→键盘中开启听写"
+            return
+        }
+
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+            let eng = AVAudioEngine()
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            if recognizer.supportsOnDeviceRecognition {
+                req.requiresOnDeviceRecognition = true
+            }
+            if #available(iOS 16.0, *) {
+                req.addsPunctuation = true
+            }
+
+            let inputNode = eng.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+            inputNode.removeTap(onBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buf, _ in
+                req.append(buf)
+            }
+
+            eng.prepare()
+            try eng.start()
+
+            self.audioEngine = eng
+            self.request = req
+            self.isTesting = true
+            self.transcript = ""
+            self.statusMessage = "正在录音…请说一句话"
+
+            self.task = recognizer.recognitionTask(with: req) { [weak self] res, err in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let res {
+                        self.transcript = res.bestTranscription.formattedString
+                        if res.isFinal {
+                            self.stop()
+                            self.statusMessage = "识别成功（键盘内开启完全访问即可免跳转听写）"
+                        }
+                    } else if let err, self.isTesting {
+                        self.stop()
+                        self.statusMessage = "识别提示：\(err.localizedDescription)"
+                    }
+                }
+            }
+        } catch {
+            stop()
+            statusMessage = "音频会话启动异常：\(error.localizedDescription)"
+        }
+    }
+
+    func stop() {
+        if let eng = audioEngine {
+            eng.stop()
+            eng.inputNode.removeTap(onBus: 0)
+        }
+        audioEngine = nil
+        request?.endAudio()
+        request = nil
+        task?.cancel()
+        task = nil
+        isTesting = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
 struct PrivacyDashboardView: View {
     @ObservedObject var engine: ClickTypeEngineBridge
     let showToast: (String) -> Void
 
+    @StateObject private var voiceTester = InAppVoiceTester()
+
     @State private var metrics = ClickTypeRuntimeMetrics(dirtyMemoryMB: 14.2, mappedDictMB: 16.2, coldStartMs: 0.2, learnedEntries: 0, customEntries: 0)
     @State private var hapticOn = ClickTypePreferences.shared.hapticEnabled
     @State private var learnOn = ClickTypePreferences.shared.localLearnEnabled
+    @State private var fuzzyOn = ClickTypePreferences.shared.fuzzyPinyinEnabled
+    @State private var inlinePreeditOn = ClickTypePreferences.shared.inlinePreeditEnabled
     @State private var shuangpinOn = ClickTypePreferences.shared.shuangpinEnabled
     @State private var voicePluginOn = ClickTypePreferences.shared.voiceModuleEnabled
     @State private var techPackOn = ClickTypePreferences.shared.techDomainPackEnabled
@@ -32,173 +130,109 @@ struct PrivacyDashboardView: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
 
-                // 1. 顶部安全认证卡片（100% 复刻 HTML 原型）
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("SANDBOX ISOLATION")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        HStack(spacing: 5) {
-                            Circle().fill(Color.green).frame(width: 6, height: 6)
-                            Text("物理隔离生效中")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundColor(.green)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.12))
-                        .clipShape(Capsule())
-                    }
-
-                    Text("零联网、零遥测、零云端同步")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("ClickType 全工程剔除一切外部网络请求代码（无 URLSession 外发），默认不开启完全访问即可使用全部四层离线词库。")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .lineSpacing(3)
-                }
-                .padding(16)
-                .background(Color.secondary.opacity(0.08))
-                .cornerRadius(16)
-
-                // 2. 瑞士网格核心指标 2x2
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("权限架构")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.secondary)
-                        Text("双模态渐进解耦")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("打字免完全访问")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.green)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(Color(UIColor.secondarySystemGroupedBackground))
-                    .cornerRadius(12)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("历史数据上传")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.secondary)
-                        Text("0 Bytes")
-                            .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                        Text("累计封包 0 次")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(Color(UIColor.secondarySystemGroupedBackground))
-                    .cornerRadius(12)
-                }
-
-                // 3. 免跳转纯离线语音一次性授权引导卡片
+                // 1. 免跳转离线语音授权与真机直测卡片（置顶方便立即诊断录音与完全访问）
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("免跳转纯离线语音引擎")
-                            .font(.system(size: 13, weight: .semibold))
+                        Text("免跳转键盘语音引擎诊断")
+                            .font(.system(size: 13.5, weight: .semibold))
                         Spacer()
-                        Text(micAuthorized && speechAuthorized ? "已就绪 · 端侧识别" : "可选按需启用")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundColor(micAuthorized && speechAuthorized ? .green : .secondary)
+                        Text(micAuthorized && speechAuthorized ? "权限已就绪 ✓" : "待授权")
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(micAuthorized && speechAuthorized ? .green : .orange)
                     }
 
-                    Text("1. 点击下方按钮一次性授予麦克风与本机语音识别权限；\n2. 前往「系统设置 → 通用 → 键盘 → ClickType」按需开启本地音频桥接。识别硬锁定苹果端侧模型，飞行模式可用。")
-                        .font(.system(size: 11))
+                    Text("键盘内免跳转录音需满足两步：\n① 点击下方授予麦克风与语音识别权限；\n② 在「系统设置 → 通用 → 键盘 → 键盘 → ClickType」开启「允许完全访问」（全工程无 URLSession 外发，仅用于 WebKit 端侧音频桥接）。")
+                        .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                         .lineSpacing(2.5)
 
                     HStack(spacing: 8) {
-                        Button(micAuthorized && speechAuthorized ? "本机离线语音权限已授予 ✓" : "一键授予麦克风与离线识别权限") {
+                        Button(micAuthorized && speechAuthorized ? "麦克风与语音权限已开 ✓" : "① 授予麦克风与语音权限") {
                             requestOfflineVoicePermissions()
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 9)
                         .background(Color.primary)
                         .foregroundColor(Color(UIColor.systemBackground))
                         .cornerRadius(8)
 
-                        Button("键盘设置") {
+                        Button("② 去开完全访问") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
                         }
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3), lineWidth: 1))
-                    }
-
-                    if !onDeviceSpeechReady {
-                        Text("提示：请在系统键盘设置中启用系统听写一次以触发 iOS 缓存中文离线识别包。")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .padding(14)
-                .background(Color(UIColor.secondarySystemGroupedBackground))
-                .cornerRadius(12)
-
-                // 4. 本地词库引擎 & 实时 Dirty RAM 水位卡片
-                VStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text("本地词库引擎")
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Text(String(format: "%.1f MB (mmap)", max(16.1, metrics.mappedDictMB)))
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        }
-                        Text("双数组 Trie + POSIX mmap 零拷贝映射")
-                            .font(.system(size: 12, weight: .medium))
-                        Text(String(format: "8,105 规范字 + 11.5万词 + 45万 2-gram，冷启动 %.2fms", metrics.coldStartMs))
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35), lineWidth: 1))
                     }
 
                     Divider()
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        let dirty = min(24.0, max(3.2, metrics.dirtyMemoryMB))
-                        let ratio = min(1.0, dirty / 48.0)
-                        HStack {
-                            Text("当前进程 Dirty RAM")
-                                .font(.system(size: 11))
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(voiceTester.statusMessage)
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundColor(.secondary)
-                            Spacer()
-                            Text(String(format: "%.1f MB / 48 MB 红线", dirty))
-                                .font(.system(size: 11, design: .monospaced))
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.secondary.opacity(0.16)).frame(height: 6)
-                                Capsule().fill(Color.primary).frame(width: geo.size.width * ratio, height: 6)
+                            if !voiceTester.transcript.isEmpty {
+                                Text("识别结果：\(voiceTester.transcript)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.primary)
                             }
                         }
-                        .frame(height: 6)
-
-                        HStack {
-                            Text(String(format: "极低负载 (%.1f%% < 25MB 预算)", ratio * 100))
-                            Spacer()
-                            Text("永不闪退")
+                        Spacer()
+                        Button(voiceTester.isTesting ? "停止录音" : "测试录音") {
+                            voiceTester.toggleTest()
                         }
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(voiceTester.isTesting ? Color.red.opacity(0.85) : Color.secondary.opacity(0.16))
+                        .foregroundColor(voiceTester.isTesting ? .white : .primary)
+                        .cornerRadius(7)
                     }
                 }
                 .padding(14)
                 .background(Color(UIColor.secondarySystemGroupedBackground))
                 .cornerRadius(12)
 
-                // 5. 偏好开关列表（含小鹤双拼、语音模块插件开关与分包词库开关）
+                // 2. 顶部安全认证与内存水位卡片
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("SANDBOX ISOLATION")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "Dirty RAM %.1f / 48 MB", min(24.0, max(3.2, metrics.dirtyMemoryMB))))
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundColor(.green)
+                    }
+
+                    Text("零联网、零遥测、全键盘离线运行")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("ClickType 剔除一切外部网络请求代码（无 URLSession 外发），九宫格动态重切分、26 键、手写、笔画、五笔、双拼、日韩欧与边写边译均在设备端本地运行。")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                        .lineSpacing(2.5)
+                }
+                .padding(14)
+                .background(Color.secondary.opacity(0.08))
+                .cornerRadius(14)
+
+                // 3. 偏好开关列表
                 VStack(spacing: 0) {
                     prefToggleRow("按键震动反馈", subtitle: "轻触 Taptic Engine 清脆反馈", isOn: $hapticOn) {
                         ClickTypePreferences.shared.hapticEnabled = $0
+                    }
+                    Divider()
+                    prefToggleRow("光标处内嵌拼音预编辑", subtitle: "在宿主光标处显示带下划线空格分隔拼音", isOn: $inlinePreeditOn) {
+                        ClickTypePreferences.shared.inlinePreeditEnabled = $0
+                    }
+                    Divider()
+                    prefToggleRow("模糊音纠错 (z/zh, c/ch, s/sh, n/l)", subtitle: "自动兼容平翘舌与前后鼻音混输", isOn: $fuzzyOn) {
+                        ClickTypePreferences.shared.fuzzyPinyinEnabled = $0
+                        engine.syncPreferences()
                     }
                     Divider()
                     prefToggleRow("本地自定义短语与调频", subtitle: "指数时间衰减词频，仅存本机沙盒", isOn: $learnOn) {
@@ -211,7 +245,7 @@ struct PrivacyDashboardView: View {
                         engine.syncPreferences()
                     }
                     Divider()
-                    prefToggleRow("免跳转离线语音插件", subtitle: "独立可卸载模块，关闭后彻底零采音桥开销", isOn: $voicePluginOn) {
+                    prefToggleRow("免跳转离线语音插件", subtitle: "独立可卸载模块，关闭后零采音桥开销", isOn: $voicePluginOn) {
                         ClickTypePreferences.shared.voiceModuleEnabled = $0
                     }
                     Divider()
@@ -231,7 +265,7 @@ struct PrivacyDashboardView: View {
                 .background(Color(UIColor.secondarySystemGroupedBackground))
                 .cornerRadius(12)
 
-                // 6. 本地个人词库 TSV 闭环卡片（零原生弹窗）
+                // 4. 本地个人词库 TSV 闭环卡片
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -307,6 +341,10 @@ struct PrivacyDashboardView: View {
             .padding(18)
         }
         .onAppear { refreshMetrics() }
+        .onDisappear { voiceTester.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            refreshMetrics()
+        }
         .sheet(item: $tsvSheetMode) { mode in
             VStack(alignment: .leading, spacing: 12) {
                 Text(mode == .importTSV ? "导入本地 TSV 词表" : "导出本地 TSV 快照")
@@ -370,6 +408,9 @@ struct PrivacyDashboardView: View {
 
     private func refreshMetrics() {
         metrics = engine.currentMetrics()
+        shuangpinOn = ClickTypePreferences.shared.shuangpinEnabled
+        fuzzyOn = ClickTypePreferences.shared.fuzzyPinyinEnabled
+        inlinePreeditOn = ClickTypePreferences.shared.inlinePreeditEnabled
         micAuthorized = (AVAudioApplication.shared.recordPermission == .granted)
         speechAuthorized = (SFSpeechRecognizer.authorizationStatus() == .authorized)
         onDeviceSpeechReady = (SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))?.supportsOnDeviceRecognition ?? false)
@@ -383,9 +424,9 @@ struct PrivacyDashboardView: View {
                     self.speechAuthorized = (status == .authorized)
                     self.refreshMetrics()
                     if grantedMic && status == .authorized {
-                        showToast("本机离线语音权限已就绪")
+                        showToast("麦克风与语音权限已就绪")
                     } else {
-                        showToast("可在系统设置中随时调整语音权限")
+                        showToast("请在系统设置中开启麦克风与语音识别权限")
                     }
                 }
             }

@@ -120,6 +120,8 @@ def prepare_corpus(
         ("他", "ta", 25_000_000), ("这", "zhe", 24_000_000), ("中", "zhong", 22_000_000),
         ("去", "qu", 18_500_000), ("先", "xian", 16_800_000), ("现", "xian", 14_200_000),
         ("线", "xian", 11_000_000), ("素", "su", 4_500_000), ("键", "jian", 4_200_000),
+        ("也", "ye", 22_000_000), ("叶", "ye", 6_500_000), ("耶", "ye", 5_400_000),
+        ("夜", "ye", 5_100_000), ("爷", "ye", 4_600_000), ("谁", "shui", 16_000_000),
     ]
     for ch, py, wt in essential_chars:
         char_freq[(ch, py)] = max(char_freq.get((ch, py), 0), wt)
@@ -193,6 +195,16 @@ def prepare_corpus(
         ("为什么", "wei'shen'me", 3_100_000),
         ("很好用", "hen'hao'yong", 1_500_000),
         ("很安全", "hen'an'quan", 1_400_000),
+        ("微信", "wei'xin", 4_300_000),
+        ("微信输入法", "wei'xin'shu'ru'fa", 2_850_000),
+        ("威信", "wei'xin", 460_000),
+        ("违心", "wei'xin", 420_000),
+        ("唯心", "wei'xin", 390_000),
+        ("我是谁", "wo'shi'shui", 2_500_000),
+        ("过得", "guo'de", 2_450_000),
+        ("怎么", "zen'me", 3_900_000),
+        ("真好用", "zhen'hao'yong", 1_750_000),
+        ("太好用了", "tai'hao'yong'le", 1_700_000),
     ]
     for w, py_s, wt in curated_phrases:
         phrase_map[(w, py_s)] = max(phrase_map.get((w, py_s), 0), wt)
@@ -240,6 +252,7 @@ def prepare_corpus(
         ("OK", "ok", 760_000),
         ("hello", "hello", 850_000),
         ("world", "world", 830_000),
+        ("we", "we", 860_000),
     ]
     for surf, k, wt in curated_en:
         en_map[(surf, k)] = wt
@@ -361,6 +374,10 @@ def prepare_corpus(
         ("隐私", "安全", 870_000.0),
         ("我", "喜欢", 920_000.0),
         ("喜欢", "素键", 880_000.0),
+        ("微信输入法", "怎么", 980_000.0),
+        ("微信输入法", "真好用", 960_000.0),
+        ("微信输入法", "太好用了", 940_000.0),
+        ("今天", "过得", 1_100_000.0),
     ]
     for w1, w2, c in curated_bigrams:
         if w1 in vocab_words and w2 in vocab_words:

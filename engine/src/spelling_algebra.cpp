@@ -281,4 +281,88 @@ std::string_view SpellingAlgebra::xiaohe_initial_prefix(char single_key) const n
     return {};
 }
 
+std::string_view SpellingAlgebra::t9_letters(char digit) noexcept {
+    switch (digit) {
+        case '2': return "abc";
+        case '3': return "def";
+        case '4': return "ghi";
+        case '5': return "jkl";
+        case '6': return "mno";
+        case '7': return "pqrs";
+        case '8': return "tuv";
+        case '9': return "wxyz";
+        default:  return {};
+    }
+}
+
+char SpellingAlgebra::t9_digit_for_letter(char ch) noexcept {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    switch (ch) {
+        case 'a': case 'b': case 'c': return '2';
+        case 'd': case 'e': case 'f': return '3';
+        case 'g': case 'h': case 'i': return '4';
+        case 'j': case 'k': case 'l': return '5';
+        case 'm': case 'n': case 'o': return '6';
+        case 'p': case 'q': case 'r': case 's': return '7';
+        case 't': case 'u': case 'v': return '8';
+        case 'w': case 'x': case 'y': case 'z': return '9';
+        default: return 0;
+    }
+}
+
+bool SpellingAlgebra::matches_t9_digits(std::string_view pinyin, std::string_view digits) noexcept {
+    if (pinyin.size() != digits.size()) return false;
+    for (size_t i = 0; i < pinyin.size(); ++i) {
+        const char d = digits[i];
+        const char p = pinyin[i];
+        if (d >= '2' && d <= '9') {
+            if (t9_digit_for_letter(p) != d) return false;
+        } else {
+            char low = (d >= 'A' && d <= 'Z') ? static_cast<char>(d - 'A' + 'a') : d;
+            if (p != low) return false;
+        }
+    }
+    return true;
+}
+
+void SpellingAlgebra::collect_t9_prefix_syllables(std::string_view digits, std::vector<std::string>& out) const {
+    out.clear();
+    if (digits.empty()) return;
+    size_t sep = digits.find('\'');
+    std::string_view pref = digits.substr(0, sep == std::string_view::npos ? digits.size() : sep);
+    if (pref.empty()) return;
+    if (pref.size() > 6) pref = pref.substr(0, 6);
+
+    bool covered_initial[26]{};
+    for (size_t len = pref.size(); len >= 1; --len) {
+        std::string_view sub = pref.substr(0, len);
+        for (const char* raw : kStandardSyllables) {
+            std::string_view s(raw);
+            if (s.size() == len && matches_t9_digits(s, sub)) {
+                out.emplace_back(s);
+                if (s[0] >= 'a' && s[0] <= 'z') {
+                    covered_initial[s[0] - 'a'] = true;
+                }
+            }
+        }
+        if (len == 1) break;
+    }
+
+    // Append uncovered valid Mandarin initial consonants on short 1-2 digit inputs (e.g. 9-3 -> ["ye","ze","w","x"], 5 -> ["j","k","l"])
+    if (pref.size() <= 2) {
+        std::string_view first_letters = (pref[0] >= '2' && pref[0] <= '9')
+            ? t9_letters(pref[0])
+            : std::string_view(pref.data(), 1);
+        for (char c : first_letters) {
+            char low = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+            if (low < 'a' || low > 'z') continue;
+            if (low == 'i' || low == 'u' || low == 'v') continue;
+            if (!covered_initial[low - 'a']) {
+                out.emplace_back(1, low);
+                covered_initial[low - 'a'] = true;
+            }
+        }
+    }
+}
+
 } // namespace purekey
