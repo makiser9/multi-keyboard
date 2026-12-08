@@ -240,6 +240,8 @@ public final class ClickTypeCanvasView: UIView {
         callout.apply(theme: theme)
         sideColumn.apply(theme: theme)
         filterSeg.overrideUserInterfaceStyle = theme.isDark ? .dark : .light
+        filterSeg.setTitleTextAttributes([.font: theme.font(ofSize: 13)], for: .normal)
+        filterSeg.setTitleTextAttributes([.font: theme.font(ofSize: 13, weight: .medium)], for: .selected)
         drawerLaidOutWidth = -1
         if isDrawerVisible {
             reloadDrawerGrid()

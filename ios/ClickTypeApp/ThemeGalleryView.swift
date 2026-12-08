@@ -207,7 +207,7 @@ private struct KeyboardThemePreview: View {
         .accessibilityHidden(true)
     }
 
-    /// 与键盘扩展同一套字体：经典=系统体，素墨=衬线/宋体，极光=圆体
+    /// 与键盘扩展同一套字体：苹方
     private func themeFont(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> Font {
         Font(theme.font(ofSize: size, weight: weight) as CTFont)
     }
