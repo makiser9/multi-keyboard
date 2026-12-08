@@ -66,7 +66,7 @@ public final class ClickTypePreferences {
     }
 
     public var themeID: ClickTypeThemeID {
-        get { dualString(forKey: Keys.themeID).flatMap(ClickTypeThemeID.init(rawValue:)) ?? .carbon }
+        get { dualString(forKey: Keys.themeID).flatMap(ClickTypeThemeID.init(rawValue:)) ?? .classic }
         set { setDualString(newValue.rawValue, forKey: Keys.themeID) }
     }
 

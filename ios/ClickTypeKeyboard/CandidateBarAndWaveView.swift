@@ -31,10 +31,10 @@ public final class CandidateBarAndWaveView: UIView {
     private var waveBars: [UIView] = []
     private var waveLevels: [CGFloat] = [0.3, 0.3, 0.3, 0.3, 0.3]
     private let voiceStatusLabel = UILabel()
-    private let stopVoiceButton = HitOutsetButton(type: .system)
+    private let stopVoiceButton = UIButton(type: .system)
 
     // MARK: - State
-    private var theme = ClickTypeTheme.resolve(id: .carbon, dark: true)
+    private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
     private var themeApplied = false
     private var candidates: [ClickTypeCandidate] = []
     private var pinyin: String = ""
@@ -92,7 +92,7 @@ public final class CandidateBarAndWaveView: UIView {
         voiceContainer.addSubview(voiceStatusLabel)
 
         stopVoiceButton.setTitle("完成", for: .normal)
-        stopVoiceButton.layer.cornerRadius = 4
+        stopVoiceButton.layer.cornerRadius = 14
         stopVoiceButton.layer.cornerCurve = .continuous
         stopVoiceButton.addTarget(self, action: #selector(handleVoiceTap), for: .touchUpInside)
         voiceContainer.addSubview(stopVoiceButton)
@@ -109,7 +109,7 @@ public final class CandidateBarAndWaveView: UIView {
         pinyinLabel.font = theme.font(ofSize: 12, weight: .medium)
         noticeLabel.font = theme.font(ofSize: 13)
         voiceStatusLabel.font = theme.font(ofSize: 14)
-        stopVoiceButton.titleLabel?.font = theme.font(ofSize: 14, weight: .medium)
+        stopVoiceButton.titleLabel?.font = theme.font(ofSize: 14, weight: .semibold)
         let iconConfig = theme.symbolConfiguration(pointSize: 18)
         themeButton.setImage(UIImage(systemName: "paintpalette", withConfiguration: iconConfig), for: .normal)
         voiceButton.setImage(UIImage(systemName: "mic", withConfiguration: iconConfig), for: .normal)
@@ -123,13 +123,10 @@ public final class CandidateBarAndWaveView: UIView {
 
         voiceStatusLabel.textColor = theme.keyText
         for bar in waveBars {
-            bar.backgroundColor = theme.accent
+            bar.backgroundColor = theme.accentFill
         }
-        // 「完成」不做成色块：细线框 + 强调色文字
-        stopVoiceButton.backgroundColor = .clear
-        stopVoiceButton.layer.borderWidth = 0.5
-        stopVoiceButton.layer.borderColor = theme.separator.cgColor
-        stopVoiceButton.setTitleColor(theme.accent, for: .normal)
+        stopVoiceButton.backgroundColor = theme.accentFill
+        stopVoiceButton.setTitleColor(theme.accentText, for: .normal)
 
         rebuildCandidateButtons()
         setNeedsLayout()
@@ -202,7 +199,7 @@ public final class CandidateBarAndWaveView: UIView {
         voiceButton.isHidden = !(idle || showNotice) || !showsVoiceButton
 
         let icon = isPredictionOnly ? "xmark" : (drawerExpanded ? "chevron.up" : "chevron.down")
-        let config = UIImage.SymbolConfiguration(pointSize: isPredictionOnly ? 13 : 15, weight: theme.symbolWeight)
+        let config = UIImage.SymbolConfiguration(pointSize: isPredictionOnly ? 13 : 15, weight: theme.id == .ink ? .regular : .medium)
         expandButton.setImage(UIImage(systemName: icon, withConfiguration: config), for: .normal)
         expandButton.accessibilityLabel = isPredictionOnly ? "关闭联想" : "展开更多候选"
 
@@ -218,14 +215,14 @@ public final class CandidateBarAndWaveView: UIView {
             var config = UIButton.Configuration.plain()
             config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 11, bottom: 4, trailing: 11)
             var title = AttributedString(cand.word)
-            // 候选词用思源宋体；首选靠底色块区分，不靠字重
-            title.font = theme.serifFont(ofSize: 19)
+            // 首选候选加一档字重，一眼能和其余候选分开
+            title.font = theme.font(ofSize: 18, weight: isPrimary ? .medium : .regular)
             title.foregroundColor = cand.isPrediction ? theme.secondaryText : theme.keyText
             config.attributedTitle = title
             config.titleLineBreakMode = .byClipping
             if isPrimary {
                 config.background.backgroundColor = theme.candidateHighlightFill
-                config.background.cornerRadius = max(2, theme.keyCornerRadius)
+                config.background.cornerRadius = 8
                 if theme.keyStrokeWidth > 0 {
                     config.background.strokeColor = theme.keyStroke
                     config.background.strokeWidth = theme.keyStrokeWidth
@@ -262,15 +259,8 @@ public final class CandidateBarAndWaveView: UIView {
         var x: CGFloat = 6
         for btn in candidateButtons {
             let fit = btn.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: rowH))
-            // 热区不小于 44×44pt：按钮占满候选栏全高，底色块只画在文字那一行
-            let bw = max(44, ceil(fit.width))
-            btn.frame = CGRect(x: x, y: 0, width: bw, height: h)
-            let bottomInset = max(0, h - rowTop - rowH)
-            if var config = btn.configuration {
-                config.background.backgroundInsets = NSDirectionalEdgeInsets(top: rowTop, leading: 0, bottom: bottomInset, trailing: 0)
-                config.contentInsets = NSDirectionalEdgeInsets(top: rowTop + 4, leading: 11, bottom: bottomInset + 4, trailing: 11)
-                btn.configuration = config
-            }
+            let bw = max(38, ceil(fit.width))
+            btn.frame = CGRect(x: x, y: rowTop, width: bw, height: rowH)
             x += bw + 2
         }
         scrollView.contentSize = CGSize(width: x + 6, height: h)
@@ -288,8 +278,6 @@ public final class CandidateBarAndWaveView: UIView {
         }
         let stopW: CGFloat = 56
         stopVoiceButton.frame = CGRect(x: w - stopW - 10, y: (h - 28) / 2, width: stopW, height: 28)
-        // 看上去 28pt 高，可点范围向上下各扩 8pt，凑满 44pt
-        stopVoiceButton.hitOutset = UIEdgeInsets(top: -8, left: -6, bottom: -8, right: -6)
         let labelX: CGFloat = 16 + 5 * (barW + barGap) + 8
         voiceStatusLabel.frame = CGRect(x: labelX, y: 0, width: max(0, stopVoiceButton.frame.minX - labelX - 8), height: h)
     }
@@ -313,14 +301,5 @@ public final class CandidateBarAndWaveView: UIView {
 
     @objc private func handleThemeTap() {
         onTapThemeButton?()
-    }
-}
-
-/// 外观尺寸不变、可点范围向外扩的按钮（`hitOutset` 取负值表示向外扩）
-final class HitOutsetButton: UIButton {
-    var hitOutset: UIEdgeInsets = .zero
-
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.inset(by: hitOutset).contains(point)
     }
 }

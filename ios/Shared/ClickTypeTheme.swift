@@ -1,30 +1,29 @@
 import UIKit
 
-/// ClickType 主题标识：三种机身饰面，各自带浅色 / 深色两种外观。
-/// 全部是中性色，每套只有一个低饱和强调色，只用在按下态与当前焦点上。
+/// ClickType 主题标识：三套风格，各自带浅色 / 深色两种外观
 public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
-    /// 炭：深炭灰底、无边框的微背景块键位
-    case carbon
-    /// 纸：暖白底、不填色的键位，只用细线分隔
-    case paper
-    /// 铝：铝灰底、细内描边键位
-    case aluminum
+    /// 经典：贴近 iOS 系统键盘的灰阶层级与系统蓝强调色
+    case classic
+    /// 素墨：品牌 Zinc 单色，细描边、无色彩干扰
+    case ink
+    /// 极光：柔和渐变底 + 半透明键帽 + 靛紫强调色
+    case aurora
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
-        case .carbon: return "炭"
-        case .paper: return "纸"
-        case .aluminum: return "铝"
+        case .classic: return "经典"
+        case .ink: return "素墨"
+        case .aurora: return "极光"
         }
     }
 
     public var tagline: String {
         switch self {
-        case .carbon: return "深炭灰，无边框键位，哑琥珀强调"
-        case .paper: return "暖白，细线分隔，灰青强调"
-        case .aluminum: return "铝灰，细描边键位，陶橙强调"
+        case .classic: return "系统键盘的层级、配色与字体，熟悉、耐看"
+        case .ink: return "黑白单色、衬线与宋体、细线图标，安静不打扰"
+        case .aurora: return "柔和渐变、半透明键帽与圆体字，轻盈通透"
         }
     }
 
@@ -35,121 +34,133 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
     }
 }
 
-/// 一套已解析（主题 × 明暗）的键盘视觉参数。键盘扩展与主应用预览共用同一份数据，保证所见即所得。
-/// 纯平：没有渐变、没有投影、没有半透明叠层；层级只靠 2%–5% 的明度差和 0.5pt 细线
+/// 一套已解析（主题 × 明暗）的键盘视觉参数。键盘扩展与主应用预览共用同一份数据，保证所见即所得
 public struct ClickTypeTheme {
     public let id: ClickTypeThemeID
     public let isDark: Bool
 
-    public let backgroundColor: UIColor
+    /// 背景自上而下渐变；两色相同即为纯色
+    public let backgroundTop: UIColor
+    public let backgroundBottom: UIColor
 
     /// 字符键（字母 / 符号 / 空格）
     public let keyFill: UIColor
     public let keyPressedFill: UIColor
     public let keyText: UIColor
 
-    /// 功能键（Shift / 退格 / 123 / 中英 / 确认），与字符键只差一点明度
+    /// 功能键（Shift / 退格 / 123 / 中英）
     public let functionKeyFill: UIColor
     public let functionKeyPressedFill: UIColor
     public let functionKeyText: UIColor
 
-    /// 唯一的强调色：只用于按下态、当前焦点、正在进行的状态
-    public let accent: UIColor
+    /// 强调键（发送 / 搜索 / 前往）与高亮元素
+    public let accentFill: UIColor
+    public let accentText: UIColor
 
     /// 次级文字（空格键标注、拼音串、图标）
     public let secondaryText: UIColor
     public let separator: UIColor
 
-    /// 键位内描边
+    /// 键帽描边与投影
     public let keyStroke: UIColor
     public let keyStrokeWidth: CGFloat
+    public let keyShadow: UIColor
+    public let keyShadowBlur: CGFloat
     public let keyCornerRadius: CGFloat
 
     /// 按键气泡（必须为不透明色）
     public let calloutFill: UIColor
 
-    /// 首选候选词底
+    /// 首选候选词高亮底
     public let candidateHighlightFill: UIColor
+
+    public var hasGradientBackground: Bool { backgroundTop != backgroundBottom }
 
     public static func resolve(id: ClickTypeThemeID, dark: Bool) -> ClickTypeTheme {
         switch (id, dark) {
-        case (.carbon, true):
+        case (.classic, false):
             return ClickTypeTheme(
-                id: id, isDark: true,
-                backgroundColor: rgb(0x111214),
-                keyFill: rgb(0x1A1C1F), keyPressedFill: rgb(0x26282C), keyText: rgb(0xEAEAE6),
-                functionKeyFill: rgb(0x15171A), functionKeyPressedFill: rgb(0x222428), functionKeyText: rgb(0xEAEAE6),
-                accent: rgb(0xB8895A),
-                secondaryText: rgb(0x8B8D91), separator: rgb(0xEAEAE6, 0.08),
+                id: id, isDark: false,
+                backgroundTop: rgb(0xD1D4DA), backgroundBottom: rgb(0xD1D4DA),
+                keyFill: .white, keyPressedFill: rgb(0xE6E8EC), keyText: .black,
+                functionKeyFill: rgb(0xABB0BB), functionKeyPressedFill: .white, functionKeyText: .black,
+                accentFill: rgb(0x007AFF), accentText: .white,
+                secondaryText: rgb(0x3C3C43, 0.6), separator: rgb(0x000000, 0.12),
                 keyStroke: .clear, keyStrokeWidth: 0,
-                keyCornerRadius: 4,
-                calloutFill: rgb(0x2A2D31),
-                candidateHighlightFill: rgb(0x1A1C1F)
+                keyShadow: rgb(0x000000, 0.30), keyShadowBlur: 0,
+                keyCornerRadius: 5.5,
+                calloutFill: .white,
+                candidateHighlightFill: .white
             )
-        case (.carbon, false):
+        case (.classic, true):
             return ClickTypeTheme(
-                id: id, isDark: false,
-                backgroundColor: rgb(0xE9E9E6),
-                keyFill: rgb(0xF4F4F1), keyPressedFill: rgb(0xDCDCD8), keyText: rgb(0x1A1C1F),
-                functionKeyFill: rgb(0xE1E1DD), functionKeyPressedFill: rgb(0xF4F4F1), functionKeyText: rgb(0x1A1C1F),
-                accent: rgb(0x9A6F42),
-                secondaryText: rgb(0x6E7074), separator: rgb(0x1A1C1F, 0.10),
+                id: id, isDark: true,
+                backgroundTop: rgb(0x242426), backgroundBottom: rgb(0x242426),
+                keyFill: rgb(0x6B6B6E), keyPressedFill: rgb(0x55555A), keyText: .white,
+                functionKeyFill: rgb(0x47474A), functionKeyPressedFill: rgb(0x6B6B6E), functionKeyText: .white,
+                accentFill: rgb(0x0A84FF), accentText: .white,
+                secondaryText: rgb(0xEBEBF5, 0.6), separator: rgb(0xFFFFFF, 0.12),
                 keyStroke: .clear, keyStrokeWidth: 0,
-                keyCornerRadius: 4,
-                calloutFill: rgb(0xFBFBF9),
-                candidateHighlightFill: rgb(0xF4F4F1)
+                keyShadow: rgb(0x000000, 0.45), keyShadowBlur: 0,
+                keyCornerRadius: 5.5,
+                calloutFill: rgb(0x8A8A8E),
+                candidateHighlightFill: rgb(0x6B6B6E)
             )
-        case (.paper, false):
+        case (.ink, false):
             return ClickTypeTheme(
                 id: id, isDark: false,
-                backgroundColor: rgb(0xF2F0EB),
-                keyFill: rgb(0xF2F0EB), keyPressedFill: rgb(0xE6E3DC), keyText: rgb(0x1A1C1F),
-                functionKeyFill: rgb(0xF2F0EB), functionKeyPressedFill: rgb(0xE6E3DC), functionKeyText: rgb(0x1A1C1F),
-                accent: rgb(0x5F7A78),
-                secondaryText: rgb(0x7C7A75), separator: rgb(0x1A1C1F, 0.10),
-                keyStroke: rgb(0x1A1C1F, 0.10), keyStrokeWidth: 0.5,
-                keyCornerRadius: 2,
-                calloutFill: rgb(0xF8F7F3),
-                candidateHighlightFill: rgb(0xF8F7F3)
+                backgroundTop: rgb(0xF4F4F5), backgroundBottom: rgb(0xF4F4F5),
+                keyFill: .white, keyPressedFill: rgb(0xE4E4E7), keyText: rgb(0x18181B),
+                functionKeyFill: rgb(0xE4E4E7), functionKeyPressedFill: .white, functionKeyText: rgb(0x18181B),
+                accentFill: rgb(0x18181B), accentText: .white,
+                secondaryText: rgb(0x71717A), separator: rgb(0x000000, 0.08),
+                keyStroke: rgb(0x000000, 0.09), keyStrokeWidth: 0.5,
+                keyShadow: rgb(0x000000, 0.07), keyShadowBlur: 2,
+                keyCornerRadius: 8,
+                calloutFill: .white,
+                candidateHighlightFill: .white
             )
-        case (.paper, true):
+        case (.ink, true):
             return ClickTypeTheme(
                 id: id, isDark: true,
-                backgroundColor: rgb(0x151412),
-                keyFill: rgb(0x151412), keyPressedFill: rgb(0x24221F), keyText: rgb(0xEAE8E1),
-                functionKeyFill: rgb(0x151412), functionKeyPressedFill: rgb(0x24221F), functionKeyText: rgb(0xEAE8E1),
-                accent: rgb(0x7E9A97),
-                secondaryText: rgb(0x8F8C85), separator: rgb(0xEAE8E1, 0.10),
-                keyStroke: rgb(0xEAE8E1, 0.10), keyStrokeWidth: 0.5,
-                keyCornerRadius: 2,
-                calloutFill: rgb(0x24221F),
-                candidateHighlightFill: rgb(0x1D1C19)
+                backgroundTop: rgb(0x09090B), backgroundBottom: rgb(0x09090B),
+                keyFill: rgb(0x27272A), keyPressedFill: rgb(0x3F3F46), keyText: rgb(0xFAFAFA),
+                functionKeyFill: rgb(0x18181B), functionKeyPressedFill: rgb(0x3F3F46), functionKeyText: rgb(0xFAFAFA),
+                accentFill: rgb(0xFAFAFA), accentText: rgb(0x18181B),
+                secondaryText: rgb(0xA1A1AA), separator: rgb(0xFFFFFF, 0.10),
+                keyStroke: rgb(0xFFFFFF, 0.09), keyStrokeWidth: 0.5,
+                keyShadow: .clear, keyShadowBlur: 0,
+                keyCornerRadius: 8,
+                calloutFill: rgb(0x3F3F46),
+                candidateHighlightFill: rgb(0x27272A)
             )
-        case (.aluminum, false):
+        case (.aurora, false):
             return ClickTypeTheme(
                 id: id, isDark: false,
-                backgroundColor: rgb(0xD4D5D2),
-                keyFill: rgb(0xDEDFDC), keyPressedFill: rgb(0xC8C9C6), keyText: rgb(0x111214),
-                functionKeyFill: rgb(0xD9DAD7), functionKeyPressedFill: rgb(0xC8C9C6), functionKeyText: rgb(0x111214),
-                accent: rgb(0xA5563C),
-                secondaryText: rgb(0x5E6062), separator: rgb(0x111214, 0.12),
-                keyStroke: rgb(0x111214, 0.12), keyStrokeWidth: 0.5,
-                keyCornerRadius: 6,
-                calloutFill: rgb(0xE8E9E6),
-                candidateHighlightFill: rgb(0xDEDFDC)
+                backgroundTop: rgb(0xE2EBFF), backgroundBottom: rgb(0xEEE4FB),
+                keyFill: rgb(0xFFFFFF, 0.84), keyPressedFill: rgb(0xFFFFFF, 0.55), keyText: rgb(0x1C1B3A),
+                functionKeyFill: rgb(0xFFFFFF, 0.40), functionKeyPressedFill: rgb(0xFFFFFF, 0.90), functionKeyText: rgb(0x1C1B3A),
+                accentFill: rgb(0x5E5CE6), accentText: .white,
+                secondaryText: rgb(0x1C1B3A, 0.55), separator: rgb(0x1C1B3A, 0.10),
+                keyStroke: rgb(0xFFFFFF, 0.70), keyStrokeWidth: 0.5,
+                keyShadow: .clear, keyShadowBlur: 0,
+                keyCornerRadius: 10,
+                calloutFill: .white,
+                candidateHighlightFill: rgb(0xFFFFFF, 0.84)
             )
-        case (.aluminum, true):
+        case (.aurora, true):
             return ClickTypeTheme(
                 id: id, isDark: true,
-                backgroundColor: rgb(0x2B2C2E),
-                keyFill: rgb(0x333437), keyPressedFill: rgb(0x3F4043), keyText: rgb(0xEAEAE6),
-                functionKeyFill: rgb(0x2F3032), functionKeyPressedFill: rgb(0x3F4043), functionKeyText: rgb(0xEAEAE6),
-                accent: rgb(0xC77A60),
-                secondaryText: rgb(0x9A9C9F), separator: rgb(0xEAEAE6, 0.10),
-                keyStroke: rgb(0xEAEAE6, 0.10), keyStrokeWidth: 0.5,
-                keyCornerRadius: 6,
-                calloutFill: rgb(0x44464A),
-                candidateHighlightFill: rgb(0x333437)
+                backgroundTop: rgb(0x10143A), backgroundBottom: rgb(0x26123C),
+                keyFill: rgb(0xFFFFFF, 0.15), keyPressedFill: rgb(0xFFFFFF, 0.28), keyText: .white,
+                functionKeyFill: rgb(0xFFFFFF, 0.07), functionKeyPressedFill: rgb(0xFFFFFF, 0.24), functionKeyText: .white,
+                accentFill: rgb(0x7D7AFF), accentText: .white,
+                secondaryText: rgb(0xFFFFFF, 0.60), separator: rgb(0xFFFFFF, 0.12),
+                keyStroke: rgb(0xFFFFFF, 0.10), keyStrokeWidth: 0.5,
+                keyShadow: .clear, keyShadowBlur: 0,
+                keyCornerRadius: 10,
+                calloutFill: rgb(0x4B4878),
+                candidateHighlightFill: rgb(0xFFFFFF, 0.15)
             )
         }
     }
@@ -166,65 +177,49 @@ public struct ClickTypeTheme {
 
 // MARK: - 字体与图标
 //
-// 宋黑混排：
-//   键位标签、拼音串、辅助小字 —— 无衬线（SF Pro / 苹方），小字号清楚
-//   候选词、标题、品牌字标 —— 思源宋体（随应用打包的子集，文件名 ClickTypeSerifSC-Medium.otf）
+// 每套主题有自己的字形气质，颜色之外也靠字体区分：
+//   经典 — 系统默认 SF + 苹方，和系统键盘一致
+//   素墨 — 衬线体 New York，中文优先宋体（设备没有宋体时自动回退苹方），图标用细线
+//   极光 — 圆体 SF Rounded，图标略加粗，和圆润的键帽呼应
 public extension ClickTypeTheme {
-    /// 键位标签的基准字重：炭 Regular、纸 Light、铝 Medium
-    private var labelWeight: UIFont.Weight {
+    var fontDesign: UIFontDescriptor.SystemDesign {
         switch id {
-        case .carbon: return .regular
-        case .paper: return .light
-        case .aluminum: return .medium
+        case .classic: return .default
+        case .ink: return .serif
+        case .aurora: return .rounded
         }
     }
 
-    /// SF Symbols 线条粗细，只用 light 或 regular
+    /// SF Symbols 的线条粗细，与该主题的文字笔画相称
     var symbolWeight: UIImage.SymbolWeight {
-        id == .paper ? .light : .regular
+        switch id {
+        case .classic: return .regular
+        case .ink: return .light
+        case .aurora: return .medium
+        }
     }
 
-    /// 无衬线字体，用于键位与功能性小字。不指定字重时用本主题的基准字重
-    func font(ofSize size: CGFloat, weight: UIFont.Weight? = nil) -> UIFont {
-        let resolved = weight ?? labelWeight
-        let cacheKey = "sans|\(size)|\(resolved.rawValue)"
+    /// 取本主题的字体。键盘每次重绘都会调用，结果按（主题、字号、字重）缓存
+    func font(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+        let cacheKey = "\(id.rawValue)|\(size)|\(weight.rawValue)"
         if let cached = ClickTypeFontCache.fonts[cacheKey] { return cached }
-        let font = UIFont.systemFont(ofSize: size, weight: resolved)
+
+        var descriptor = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+        if let designed = descriptor.withDesign(fontDesign) {
+            descriptor = designed
+        }
+        if id == .ink {
+            // 衬线体不含汉字：把宋体排在回退链最前，汉字与拉丁字母的气质才一致
+            let songti = UIFontDescriptor(fontAttributes: [.family: "Songti SC"])
+            descriptor = descriptor.addingAttributes([.cascadeList: [songti]])
+        }
+        let font = UIFont(descriptor: descriptor, size: size)
         ClickTypeFontCache.fonts[cacheKey] = font
         return font
-    }
-
-    /// 思源宋体，用于候选词与标题
-    func serifFont(ofSize size: CGFloat) -> UIFont {
-        ClickTypeSerif.font(ofSize: size)
     }
 
     func symbolConfiguration(pointSize: CGFloat) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: pointSize, weight: symbolWeight)
-    }
-}
-
-/// 随应用打包的思源宋体子集（通用规范汉字 8105 字 + 词库用字 + 拉丁字母与标点）。
-/// 按字体许可证的要求，子集改了名字，不再叫 Source Han Serif
-public enum ClickTypeSerif {
-    public static let postScriptName = "ClickTypeSerifSC-Medium"
-
-    public static func font(ofSize size: CGFloat) -> UIFont {
-        let cacheKey = "serif|\(size)"
-        if let cached = ClickTypeFontCache.fonts[cacheKey] { return cached }
-        let font: UIFont
-        if let bundled = UIFont(name: postScriptName, size: size) {
-            font = bundled
-        } else {
-            // 字体没装进包里时退回系统衬线体，汉字优先宋体
-            var descriptor = UIFont.systemFont(ofSize: size, weight: .medium).fontDescriptor
-            if let serif = descriptor.withDesign(.serif) { descriptor = serif }
-            let songti = UIFontDescriptor(fontAttributes: [.family: "Songti SC"])
-            descriptor = descriptor.addingAttributes([.cascadeList: [songti]])
-            font = UIFont(descriptor: descriptor, size: size)
-        }
-        ClickTypeFontCache.fonts[cacheKey] = font
-        return font
     }
 }
 

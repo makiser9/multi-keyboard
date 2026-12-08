@@ -5,10 +5,18 @@ extension UIInputView: UIInputViewAudioFeedback {
     public var enableInputClicksWhenVisible: Bool { true }
 }
 
-/// 键盘底板：一块纯色。必须不透明，否则透明区域收不到触摸
+/// 键盘底板：承载主题背景（纯色或自上而下渐变）。必须不透明，否则透明区域收不到触摸
 final class KeyboardBackdropView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
     func apply(theme: ClickTypeTheme) {
-        backgroundColor = theme.backgroundColor
+        guard let gradient = layer as? CAGradientLayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.colors = [theme.backgroundTop.cgColor, theme.backgroundBottom.cgColor]
+        gradient.startPoint = CGPoint(x: 0.1, y: 0)
+        gradient.endPoint = CGPoint(x: 0.9, y: 1)
+        CATransaction.commit()
     }
 }
 
@@ -137,14 +145,13 @@ public final class KeyboardViewController: UIInputViewController {
             backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             candidateBar.topAnchor.constraint(equalTo: view.topAnchor),
-            // 左右贴系统安全区：横屏时避开刘海、灵动岛和圆角屏幕的边缘；底板仍然铺满
-            candidateBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            candidateBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            candidateBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            candidateBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bc,
 
             canvasView.topAnchor.constraint(equalTo: candidateBar.bottomAnchor),
-            canvasView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            canvasView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            canvasView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            canvasView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             canvasView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
@@ -182,8 +189,7 @@ public final class KeyboardViewController: UIInputViewController {
     private func applyHeightMetrics() {
         // iPhone 横屏为 compact 纵向尺寸类：压缩候选栏与键高，给宿主内容留出空间
         let compact = traitCollection.verticalSizeClass == .compact
-        // 候选栏横竖屏都是 44pt：栏里的按钮要满足 44pt 的最小点按热区
-        let barH: CGFloat = 44
+        let barH: CGFloat = compact ? 38 : 44
         let keysH: CGFloat = compact ? 160 : 216
         if barHeightConstraint?.constant != barH {
             barHeightConstraint?.constant = barH
@@ -719,7 +725,7 @@ public final class KeyboardViewController: UIInputViewController {
         let systemDark = traitCollection.userInterfaceStyle == .dark || textDocumentProxy.keyboardAppearance == .dark
         let theme = ClickTypePreferences.shared.resolvedTheme(systemIsDark: systemDark)
 
-        view.backgroundColor = theme.backgroundColor
+        view.backgroundColor = theme.backgroundBottom
         backdrop.apply(theme: theme)
         candidateBar.applyTheme(theme)
         canvasView.applyTheme(theme)
