@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -136,7 +137,7 @@ private struct KeyboardThemePreview: View {
                     // 候选行
                     HStack(spacing: 10) {
                         Text("你好")
-                            .font(.system(size: 13))
+                            .font(themeFont(13, .medium))
                             .foregroundColor(Color(theme.keyText))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -146,12 +147,12 @@ private struct KeyboardThemePreview: View {
                             )
                         ForEach(["拟好", "你", "尼"], id: \.self) { word in
                             Text(word)
-                                .font(.system(size: 13))
+                                .font(themeFont(13))
                                 .foregroundColor(Color(theme.keyText))
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10, weight: symbolWeight))
                             .foregroundColor(Color(theme.secondaryText))
                     }
                     .padding(.horizontal, 8)
@@ -185,7 +186,7 @@ private struct KeyboardThemePreview: View {
                                 .frame(height: keyH)
                                 .overlay(
                                     Text("空格")
-                                        .font(.system(size: 9))
+                                        .font(themeFont(9))
                                         .foregroundColor(Color(theme.secondaryText))
                                 )
                             keyCap("。", width: keyW, height: keyH, radius: radius)
@@ -193,7 +194,7 @@ private struct KeyboardThemePreview: View {
                                 .frame(width: keyW * 2.2, height: keyH)
                                 .overlay(
                                     Text("发送")
-                                        .font(.system(size: 9, weight: .medium))
+                                        .font(themeFont(9, .semibold))
                                         .foregroundColor(Color(theme.accentText))
                                 )
                         }
@@ -204,6 +205,19 @@ private struct KeyboardThemePreview: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// 与键盘扩展同一套字体：经典=系统体，素墨=衬线/宋体，极光=圆体
+    private func themeFont(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> Font {
+        Font(theme.font(ofSize: size, weight: weight) as CTFont)
+    }
+
+    private var symbolWeight: Font.Weight {
+        switch theme.id {
+        case .classic: return .regular
+        case .ink: return .light
+        case .aurora: return .medium
+        }
     }
 
     private func capShape(fill: UIColor, radius: CGFloat, stroked: Bool) -> some View {
@@ -221,7 +235,7 @@ private struct KeyboardThemePreview: View {
             .frame(width: width, height: height)
             .overlay(
                 Text(label)
-                    .font(.system(size: 12))
+                    .font(themeFont(12))
                     .foregroundColor(Color(theme.keyText))
             )
     }
@@ -231,7 +245,7 @@ private struct KeyboardThemePreview: View {
             .frame(width: width, height: height)
             .overlay(
                 Text(text)
-                    .font(.system(size: 8))
+                    .font(themeFont(8, .medium))
                     .foregroundColor(Color(theme.functionKeyText))
             )
     }
@@ -241,7 +255,7 @@ private struct KeyboardThemePreview: View {
             .frame(width: width, height: height)
             .overlay(
                 Image(systemName: systemImage)
-                    .font(.system(size: 9))
+                    .font(.system(size: 9, weight: symbolWeight))
                     .foregroundColor(Color(theme.functionKeyText))
             )
     }

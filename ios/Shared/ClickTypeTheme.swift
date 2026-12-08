@@ -21,9 +21,9 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
 
     public var tagline: String {
         switch self {
-        case .classic: return "系统键盘的层级与配色，熟悉、耐看"
-        case .ink: return "黑白单色与细描边，安静不打扰"
-        case .aurora: return "柔和渐变与半透明键帽，轻盈通透"
+        case .classic: return "系统键盘的层级、配色与字体，熟悉、耐看"
+        case .ink: return "黑白单色、衬线与宋体、细线图标，安静不打扰"
+        case .aurora: return "柔和渐变、半透明键帽与圆体字，轻盈通透"
         }
     }
 
@@ -173,4 +173,57 @@ public struct ClickTypeTheme {
             alpha: alpha
         )
     }
+}
+
+// MARK: - 字体与图标
+//
+// 每套主题有自己的字形气质，颜色之外也靠字体区分：
+//   经典 — 系统默认 SF + 苹方，和系统键盘一致
+//   素墨 — 衬线体 New York，中文优先宋体（设备没有宋体时自动回退苹方），图标用细线
+//   极光 — 圆体 SF Rounded，图标略加粗，和圆润的键帽呼应
+public extension ClickTypeTheme {
+    var fontDesign: UIFontDescriptor.SystemDesign {
+        switch id {
+        case .classic: return .default
+        case .ink: return .serif
+        case .aurora: return .rounded
+        }
+    }
+
+    /// SF Symbols 的线条粗细，与该主题的文字笔画相称
+    var symbolWeight: UIImage.SymbolWeight {
+        switch id {
+        case .classic: return .regular
+        case .ink: return .light
+        case .aurora: return .medium
+        }
+    }
+
+    /// 取本主题的字体。键盘每次重绘都会调用，结果按（主题、字号、字重）缓存
+    func font(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+        let cacheKey = "\(id.rawValue)|\(size)|\(weight.rawValue)"
+        if let cached = ClickTypeFontCache.fonts[cacheKey] { return cached }
+
+        var descriptor = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+        if let designed = descriptor.withDesign(fontDesign) {
+            descriptor = designed
+        }
+        if id == .ink {
+            // 衬线体不含汉字：把宋体排在回退链最前，汉字与拉丁字母的气质才一致
+            let songti = UIFontDescriptor(fontAttributes: [.family: "Songti SC"])
+            descriptor = descriptor.addingAttributes([.cascadeList: [songti]])
+        }
+        let font = UIFont(descriptor: descriptor, size: size)
+        ClickTypeFontCache.fonts[cacheKey] = font
+        return font
+    }
+
+    func symbolConfiguration(pointSize: CGFloat) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: pointSize, weight: symbolWeight)
+    }
+}
+
+/// 只在主线程（绘制与布局）读写
+private enum ClickTypeFontCache {
+    static var fonts: [String: UIFont] = [:]
 }

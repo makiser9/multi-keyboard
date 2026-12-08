@@ -56,6 +56,8 @@ public final class ClickTypeCanvasView: UIView {
     public var shiftState: ShiftState = .off { didSet { if oldValue != shiftState { reloadKeys() } } }
     public var isShuangpin: Bool = false { didSet { if oldValue != isShuangpin { reloadKeys() } } }
     public var returnKeyTitle: String = "换行" { didSet { if oldValue != returnKeyTitle { reloadKeys() } } }
+    /// 普通换行用回车箭头图标；发送、搜索、确定等动作仍显示文字
+    private var returnKeySymbol: String? { returnKeyTitle == "换行" ? "return" : nil }
     /// 发送 / 搜索 / 前往等动作型回车使用强调色；普通换行保持功能键灰阶（与系统键盘一致）
     public var returnKeyIsAction: Bool = false { didSet { if oldValue != returnKeyIsAction { reloadKeys() } } }
     public var returnKeyEnabled: Bool = true { didSet { if oldValue != returnKeyEnabled { reloadKeys() } } }
@@ -458,7 +460,7 @@ public final class ClickTypeCanvasView: UIView {
         let period = isEnglish ? "." : "。"
         appendBottom("punct:\(period)", .symbol(period), label: period, symbol: nil, width: wPunct, style: .character)
         let returnStyle: KeyStyle = (returnKeyIsAction && returnKeyEnabled) ? .accent : .function
-        appendBottom("fn:return", .returnKey, label: returnKeyTitle, symbol: nil, width: wReturn, style: returnStyle)
+        appendBottom("fn:return", .returnKey, label: returnKeyTitle, symbol: returnKeySymbol, width: wReturn, style: returnStyle)
 
         keys = out
 
@@ -565,7 +567,7 @@ public final class ClickTypeCanvasView: UIView {
         }
 
         let returnStyle: KeyStyle = (returnKeyIsAction && returnKeyEnabled) ? .accent : .function
-        add("fn:return", .returnKey, label: returnKeyTitle, frame: CGRect(x: rightX, y: y4, width: sideW, height: m.keyH), style: returnStyle)
+        add("fn:return", .returnKey, label: returnKeyTitle, symbol: returnKeySymbol, frame: CGRect(x: rightX, y: y4, width: sideW, height: m.keyH), style: returnStyle)
 
         if let gf = globeFrame {
             globeButton.frame = gf
@@ -611,7 +613,7 @@ public final class ClickTypeCanvasView: UIView {
         let gap: CGFloat = 6
         let unitW = (gridW - CGFloat(cols - 1) * gap) / CGFloat(cols)
         let cellH: CGFloat = 40
-        let font = UIFont.systemFont(ofSize: 18, weight: .regular)
+        let font = theme.font(ofSize: 18)
 
         var col = 0
         var row = 0
@@ -732,7 +734,9 @@ public final class ClickTypeCanvasView: UIView {
         if let symbolName = key.symbolName {
             var name = symbolName
             if key.kind == .backspace && pressed { name = "delete.left.fill" }
-            let config = UIImage.SymbolConfiguration(pointSize: m.compact ? 16 : 18, weight: .regular)
+            // 回车图标笔画少，略放大才与旁边的文字键等重
+            let symbolSize: CGFloat = (m.compact ? 16 : 19) + (key.kind == .returnKey ? 1 : 0)
+            let config = t.symbolConfiguration(pointSize: symbolSize)
             if let img = UIImage(systemName: name, withConfiguration: config)?
                 .withTintColor(fg, renderingMode: .alwaysOriginal) {
                 img.draw(at: CGPoint(x: key.frame.midX - img.size.width / 2, y: key.frame.midY - img.size.height / 2))
@@ -771,14 +775,14 @@ public final class ClickTypeCanvasView: UIView {
         let isWord = key.label.unicodeScalars.contains { $0.value > 0x7F }
         // 四字母键（PQRS / WXYZ）略收字号，给右上角角标留出空间
         let size: CGFloat = isWord ? 17 : (key.label.count >= 4 ? 18 : 20)
-        let font = UIFont.systemFont(ofSize: m.compact ? min(size, 17) : size, weight: .regular)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .kern: isWord ? 0 : 0.4]
+        let font = theme.font(ofSize: m.compact ? min(size, 17) : size, weight: isWord ? .regular : .medium)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .kern: isWord ? 0 : 1.2]
         let text = key.label as NSString
         let textSize = text.size(withAttributes: attrs)
         text.draw(at: CGPoint(x: key.frame.midX - textSize.width / 2, y: key.frame.midY - textSize.height / 2), withAttributes: attrs)
 
         let badgeAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.monospacedDigitSystemFont(ofSize: m.compact ? 9 : 10, weight: .regular),
+            .font: theme.font(ofSize: m.compact ? 9.5 : 10.5, weight: .medium),
             .foregroundColor: theme.secondaryText
         ]
         let badge = digit as NSString
@@ -788,7 +792,7 @@ public final class ClickTypeCanvasView: UIView {
 
     /// 「中/英」键：当前语言用主色，另一种用次级色，一眼可辨当前状态
     private func drawLanguageLabel(in frame: CGRect, primary: UIColor, metrics m: Metrics) {
-        let font = UIFont.systemFont(ofSize: m.compact ? 14 : 15, weight: .regular)
+        let font = theme.font(ofSize: m.compact ? 14 : 15.5, weight: .medium)
         let dim = theme.secondaryText
         let zh = (isShuangpin && layerMode == .alpha) ? "双" : "中"
         let str = NSMutableAttributedString()
@@ -803,19 +807,20 @@ public final class ClickTypeCanvasView: UIView {
         switch key.kind {
         case .letter:
             let lower = shiftState == .off
-            return .systemFont(ofSize: m.compact ? (lower ? 21 : 19) : (lower ? 24 : 22), weight: .regular)
+            return theme.font(ofSize: m.compact ? (lower ? 21 : 19) : (lower ? 25 : 22))
         case .symbol:
             if key.style == .plain {
-                return .systemFont(ofSize: m.compact ? 22 : 27)
+                return .systemFont(ofSize: m.compact ? 22 : 27) // 表情面板：emoji 不随主题换字体
             }
-            return .systemFont(ofSize: m.compact ? 18 : 21, weight: .regular)
+            return theme.font(ofSize: m.compact ? 18 : 21)
         case .space:
-            return .systemFont(ofSize: m.compact ? 14 : 15, weight: .regular)
+            return theme.font(ofSize: m.compact ? 13.5 : 14.5)
         case .padSymbol(let sym):
             let isDigit = sym.count == 1 && sym.first?.isNumber == true
-            return .systemFont(ofSize: m.compact ? 20 : (isDigit ? 24 : 20), weight: .regular)
+            return theme.font(ofSize: m.compact ? 20 : (isDigit ? 25 : 20))
         default:
-            return .systemFont(ofSize: m.compact ? 14 : 16, weight: .regular)
+            // 文字功能键（123、重输、发送…）：强调底色上的字加一档字重，保证对比
+            return theme.font(ofSize: m.compact ? 14 : 16, weight: key.style == .accent ? .semibold : .regular)
         }
     }
 
@@ -1036,7 +1041,7 @@ public final class ClickTypeCanvasView: UIView {
         let rise = min(m.compact ? 42 : 50, key.frame.minY + calloutHeadroom - 2)
         let font: UIFont = key.style == .plain
             ? .systemFont(ofSize: 30)
-            : .systemFont(ofSize: m.compact ? 26 : 32, weight: .regular)
+            : theme.font(ofSize: m.compact ? 26 : 32)
         callout.present(
             keyFrame: key.frame,
             containerWidth: bounds.width,
@@ -1225,8 +1230,8 @@ final class T9SideColumnView: UIView {
             // 侧栏约 56pt 宽：长音节（zhuang 等）按长度收字号，避免被裁切
             let optionSize: CGFloat = text.count >= 6 ? 12.5 : (text.count == 5 ? 14 : 16)
             title.font = monospaced
-                ? UIFont.systemFont(ofSize: optionSize, weight: .regular)
-                : UIFont.systemFont(ofSize: 19, weight: .regular)
+                ? theme.font(ofSize: optionSize, weight: .medium)
+                : theme.font(ofSize: 19)
             title.foregroundColor = theme.functionKeyText
             config.attributedTitle = title
             config.titleLineBreakMode = .byClipping

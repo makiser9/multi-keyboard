@@ -60,18 +60,13 @@ public final class CandidateBarAndWaveView: UIView {
         scrollView.alwaysBounceHorizontal = true
         addSubview(scrollView)
 
-        pinyinLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         pinyinLabel.lineBreakMode = .byTruncatingHead
         addSubview(pinyinLabel)
 
-        let iconConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
-
-        themeButton.setImage(UIImage(systemName: "paintpalette", withConfiguration: iconConfig), for: .normal)
         themeButton.accessibilityLabel = "切换主题"
         themeButton.addTarget(self, action: #selector(handleThemeTap), for: .touchUpInside)
         addSubview(themeButton)
 
-        voiceButton.setImage(UIImage(systemName: "mic", withConfiguration: iconConfig), for: .normal)
         voiceButton.accessibilityLabel = "离线语音输入"
         voiceButton.addTarget(self, action: #selector(handleVoiceTap), for: .touchUpInside)
         addSubview(voiceButton)
@@ -81,7 +76,6 @@ public final class CandidateBarAndWaveView: UIView {
         addSubview(expandButton)
         addSubview(expandSeparator)
 
-        noticeLabel.font = .systemFont(ofSize: 13, weight: .regular)
         noticeLabel.numberOfLines = 2
         noticeLabel.adjustsFontSizeToFitWidth = true
         noticeLabel.minimumScaleFactor = 0.8
@@ -95,11 +89,9 @@ public final class CandidateBarAndWaveView: UIView {
             voiceContainer.addSubview(bar)
             waveBars.append(bar)
         }
-        voiceStatusLabel.font = .systemFont(ofSize: 14, weight: .regular)
         voiceContainer.addSubview(voiceStatusLabel)
 
         stopVoiceButton.setTitle("完成", for: .normal)
-        stopVoiceButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
         stopVoiceButton.layer.cornerRadius = 14
         stopVoiceButton.layer.cornerCurve = .continuous
         stopVoiceButton.addTarget(self, action: #selector(handleVoiceTap), for: .touchUpInside)
@@ -112,6 +104,16 @@ public final class CandidateBarAndWaveView: UIView {
         if themeApplied && theme.id == self.theme.id && theme.isDark == self.theme.isDark { return }
         themeApplied = true
         self.theme = theme
+
+        // 字体与图标线宽随主题变化
+        pinyinLabel.font = theme.font(ofSize: 12, weight: .medium)
+        noticeLabel.font = theme.font(ofSize: 13)
+        voiceStatusLabel.font = theme.font(ofSize: 14)
+        stopVoiceButton.titleLabel?.font = theme.font(ofSize: 14, weight: .semibold)
+        let iconConfig = theme.symbolConfiguration(pointSize: 18)
+        themeButton.setImage(UIImage(systemName: "paintpalette", withConfiguration: iconConfig), for: .normal)
+        voiceButton.setImage(UIImage(systemName: "mic", withConfiguration: iconConfig), for: .normal)
+
         pinyinLabel.textColor = theme.secondaryText
         noticeLabel.textColor = theme.keyText
         themeButton.tintColor = theme.secondaryText
@@ -197,7 +199,7 @@ public final class CandidateBarAndWaveView: UIView {
         voiceButton.isHidden = !(idle || showNotice) || !showsVoiceButton
 
         let icon = isPredictionOnly ? "xmark" : (drawerExpanded ? "chevron.up" : "chevron.down")
-        let config = UIImage.SymbolConfiguration(pointSize: isPredictionOnly ? 13 : 15, weight: .medium)
+        let config = UIImage.SymbolConfiguration(pointSize: isPredictionOnly ? 13 : 15, weight: theme.id == .ink ? .regular : .medium)
         expandButton.setImage(UIImage(systemName: icon, withConfiguration: config), for: .normal)
         expandButton.accessibilityLabel = isPredictionOnly ? "关闭联想" : "展开更多候选"
 
@@ -213,7 +215,8 @@ public final class CandidateBarAndWaveView: UIView {
             var config = UIButton.Configuration.plain()
             config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 11, bottom: 4, trailing: 11)
             var title = AttributedString(cand.word)
-            title.font = UIFont.systemFont(ofSize: 18, weight: .regular)
+            // 首选候选加一档字重，一眼能和其余候选分开
+            title.font = theme.font(ofSize: 18, weight: isPrimary ? .medium : .regular)
             title.foregroundColor = cand.isPrediction ? theme.secondaryText : theme.keyText
             config.attributedTitle = title
             config.titleLineBreakMode = .byClipping
