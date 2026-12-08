@@ -23,7 +23,7 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 // 顶栏品牌
                 HStack(spacing: 10) {
-                    // 与桌面图标同一个标志：键帽上的「中」，一竖是输入光标
+                    // 与桌面图标同一个标志：黑底白色开口圆环，ClickType 的首字母 C
                     Image("BrandMark")
                         .resizable()
                         .interpolation(.high)
