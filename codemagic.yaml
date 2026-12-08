@@ -1,0 +1,155 @@
+# ClickType Codemagic workflows — mac_mini_m2 free tier
+# Manual / API only: this file deliberately has no `triggering` block, so Codemagic
+# will not start a build on push, PR, or tag. Start it from the Codemagic UI.
+#
+#   clicktype-testflight — signed Release IPA uploaded to App Store Connect
+#                          (submit_to_testflight: false; internal processing only)
+#
+# Signing uses the existing Codemagic integration "moxie" and the Apple
+# Distribution certificate already stored as "moxie_dist". This workflow does
+# not create certificates: Apple caps how many distribution certificates exist.
+#
+# Expected provisioning profiles (Codemagic Team settings -> code signing identities):
+#   clicktype_app_appstore       app.clicktype.offline           (App Groups)
+#   clicktype_keyboard_appstore  app.clicktype.offline.keyboard  (App Groups, Keyboard extension)
+#
+# Bundle IDs are the ones already in the Xcode project, not com.makiser9.clicktype.
+# Register in the Apple Developer portal before the first signed build:
+#   App ID     app.clicktype.offline
+#   App ID     app.clicktype.offline.keyboard  (Keyboard extension)
+#   App Group  group.app.clicktype.offline     (both IDs)
+#   App Store Connect app record for app.clicktype.offline
+# Plus privacy usage strings already in Info.plist (microphone, speech recognition);
+# those are not portal entitlements.
+
+workflows:
+  clicktype-testflight:
+    name: clicktype-testflight
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    integrations:
+      app_store_connect: moxie
+    environment:
+      ios_signing:
+        provisioning_profiles:
+          - clicktype_app_appstore
+          - clicktype_keyboard_appstore
+        certificates:
+          - moxie_dist
+      xcode: latest
+    scripts:
+      - name: Show Xcode version
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        script: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Build clicktype.pkdict
+        script: |
+          set -euo pipefail
+          # 语言模型数据随仓库提供（tools/lm_builder/data），不需要联网下载词库。
+          bash tools/build_dict.sh
+          python3 tools/dict_builder/verify_pkdict.py \
+            --pkdict build/clicktype.pkdict \
+            --tghz tools/dict_builder/data/tghz2013_8105.txt
+          test -s build/clicktype.pkdict
+          ls -lh build/clicktype.pkdict
+
+      - name: Generate Xcode project with XcodeGen
+        script: |
+          set -euo pipefail
+          test -s build/clicktype.pkdict
+          (cd ios && xcodegen generate)
+          xcodebuild -project ios/ClickType.xcodeproj -list
+
+      - name: Apply App Store provisioning profiles
+        script: |
+          set -euo pipefail
+          xcode-project use-profiles \
+            --project "ios/ClickType.xcodeproj" \
+            --archive-method app-store
+          for id in app.clicktype.offline app.clicktype.offline.keyboard; do
+            if ! grep -rqs "<string>[A-Z0-9]*\.${id}</string>" "$HOME/Library/MobileDevice/Provisioning Profiles/"; then
+              echo "No App Store provisioning profile installed for ${id}." >&2
+              echo "Create it in Apple Developer (Profiles -> App Store Connect), then add it in Codemagic under the reference name listed in codemagic.yaml." >&2
+              exit 1
+            fi
+          done
+
+      - name: Set build number above the latest TestFlight build
+        script: |
+          set -euo pipefail
+          mkdir -p logs
+          BUNDLE_ID="app.clicktype.offline"
+          set +e
+          RAW_LATEST="$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" --platform IOS 2>logs/testflight-build-number.err)"
+          tf_status=$?
+          set -e
+          LATEST="$(printf '%s' "$RAW_LATEST" | python3 -c '
+          import sys
+          nums = [line.strip() for line in sys.stdin.read().splitlines() if line.strip().isdigit()]
+          print(nums[-1] if nums else "")
+          ')"
+          if [ "$tf_status" -eq 0 ] && printf '%s' "$LATEST" | grep -Eq '^[0-9]+$'; then
+            NEXT="$((LATEST + 1))"
+            echo "CFBundleVersion=${NEXT} (previous TestFlight build: ${LATEST})"
+          else
+            echo "No prior TestFlight build number for ${BUNDLE_ID}; starting at 1."
+            if [ "$tf_status" -ne 0 ]; then
+              cat logs/testflight-build-number.err || true
+            fi
+            NEXT=1
+          fi
+          # A rejected upload still burns its build number but is invisible to the lookup,
+          # so never go below Codemagic's own counter or a floor of 11.
+          CM_NUM="${BUILD_NUMBER:-0}"
+          printf '%s' "$CM_NUM" | grep -Eq '^[0-9]+$' || CM_NUM=0
+          for n in "$CM_NUM" 11; do
+            if [ "$n" -gt "$NEXT" ]; then NEXT="$n"; fi
+          done
+          echo "Using CFBundleVersion=${NEXT}"
+          printf '%s\n' "$NEXT" > /tmp/clicktype-build-number
+
+      - name: Build signed Release IPA
+        script: |
+          set -euo pipefail
+          NEXT="$(tr -d '[:space:]' < /tmp/clicktype-build-number)"
+          test -n "$NEXT"
+          echo "Archiving ClickTypeApp Release with CURRENT_PROJECT_VERSION=${NEXT}"
+          xcode-project build-ipa \
+            --project "ios/ClickType.xcodeproj" \
+            --scheme "ClickTypeApp" \
+            --config "Release" \
+            --archive-xcargs "COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=${NEXT}"
+
+      - name: Show signed entitlements
+        script: |
+          set -euo pipefail
+          IPA="$(ls build/ios/ipa/*.ipa | head -1)"
+          test -n "$IPA"
+          rm -rf /tmp/clicktype-ipa && mkdir -p /tmp/clicktype-ipa
+          unzip -q "$IPA" -d /tmp/clicktype-ipa
+          echo "App entitlements:"
+          codesign -d --entitlements - --xml /tmp/clicktype-ipa/Payload/*.app 2>/dev/null | plutil -p - || true
+          echo "Keyboard entitlements:"
+          codesign -d --entitlements - --xml /tmp/clicktype-ipa/Payload/*.app/PlugIns/*.appex 2>/dev/null | plutil -p - || true
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/ios/xcarchive/**/*.dSYM
+      - /tmp/xcodebuild_logs/*.log
+      - logs/*.log
+      - logs/*.err
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Upload the IPA to App Store Connect only. Testers are not auto-notified;
+        # submit_to_testflight stays false until a first successful processing run.
+        submit_to_testflight: false
+        submit_to_app_store: false

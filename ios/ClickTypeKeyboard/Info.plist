@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>ClickType 仅在您主动点击键盘语音按钮时通过本机端侧离线模型转文字，全工程无任何联网代码，音频绝不上传。</string>
     <key>NSSpeechRecognitionUsageDescription</key>

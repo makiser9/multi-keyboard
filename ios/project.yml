@@ -27,14 +27,16 @@ targets:
       - path: ../build/clicktype.pkdict
         buildPhase: resources
         optional: true
-    info:
-      path: ClickTypeApp/Info.plist
     entitlements:
       path: ClickTypeApp/ClickTypeApp.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.clicktype.offline
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: ClickTypeApp/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
     dependencies:
       - target: ClickTypeKeyboard
         embed: true
@@ -51,14 +53,16 @@ targets:
       - path: ../build/clicktype.pkdict
         buildPhase: resources
         optional: true
-    info:
-      path: ClickTypeKeyboard/Info.plist
     entitlements:
       path: ClickTypeKeyboard/ClickTypeKeyboard.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.clicktype.offline.keyboard
         APPLICATION_EXTENSION_API_ONLY: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: ClickTypeKeyboard/Info.plist
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
     dependencies:
       - sdk: UIKit.framework
       - sdk: WebKit.framework
