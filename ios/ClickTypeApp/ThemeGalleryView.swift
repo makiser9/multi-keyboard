@@ -2,7 +2,7 @@ import CoreText
 import SwiftUI
 import UIKit
 
-/// 主题画廊：三套键盘主题的所见即所得预览 + 外观（跟随系统 / 浅色 / 深色）选择。
+/// 键盘页：布局、外观（跟随系统 / 浅色 / 深色）与三种饰面的所见即所得预览。
 /// 预览与键盘扩展共用同一份 `ClickTypeTheme` 参数，颜色与圆角完全一致。
 struct ThemeGalleryView: View {
     @Binding var appearance: String
@@ -14,57 +14,57 @@ struct ThemeGalleryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("中文键盘布局")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                    Picker("中文键盘布局", selection: $t9Enabled) {
-                        Text("全键盘").tag(false)
-                        Text("九键").tag(true)
-                    }
-                    .pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    SectionLabel("中文键盘布局")
+                    TextTabs(
+                        options: [false, true],
+                        title: { $0 ? "九键" : "全键盘" },
+                        selection: $t9Enabled
+                    )
                     .onChange(of: t9Enabled) { newValue in
                         ClickTypePreferences.shared.t9Enabled = newValue
                         showToast(newValue ? "已切换为九键" : "已切换为全键盘")
                     }
                     Text("九键：左侧栏选拼音、1 键分词、长按数字键输入数字。键盘内长按「中/英」可随时切换布局。")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundColor(AppStyle.secondary)
+                        .lineSpacing(3)
+                }
+                .padding(.vertical, 18)
+
+                Hairline()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    SectionLabel("外观")
+                    TextTabs(
+                        options: ["system", "light", "dark"],
+                        title: { ["system": "跟随系统", "light": "浅色", "dark": "深色"][$0] ?? $0 },
+                        selection: $appearance
+                    )
+                }
+                .padding(.vertical, 18)
+
+                Hairline()
+
+                SectionLabel("键盘饰面")
+                    .padding(.top, 18)
+
+                ForEach(ClickTypeThemeID.allCases) { themeID in
+                    themeRow(themeID)
+                    Hairline()
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("外观")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-                    Picker("外观", selection: $appearance) {
-                        Text("跟随系统").tag("system")
-                        Text("浅色").tag("light")
-                        Text("深色").tag("dark")
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("键盘主题")
-                        .font(.footnote)
-                        .foregroundColor(.secondary)
-
-                    ForEach(ClickTypeThemeID.allCases) { themeID in
-                        themeCard(themeID)
-                    }
-                }
-
-                Text("也可以在键盘候选栏左侧轻点调色盘图标，随时循环切换主题。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
+                Text("也可以在键盘候选栏左侧轻点调色盘图标，随时循环切换。")
+                    .font(.system(size: 12))
+                    .foregroundColor(AppStyle.secondary)
+                    .padding(.vertical, 18)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 20)
         }
     }
 
-    private func themeCard(_ themeID: ClickTypeThemeID) -> some View {
+    private func themeRow(_ themeID: ClickTypeThemeID) -> some View {
         let isSelected = (themeID == selected)
         let theme = ClickTypeTheme.resolve(id: themeID, dark: colorScheme == .dark)
         return Button {
@@ -72,38 +72,35 @@ struct ThemeGalleryView: View {
             selected = themeID
             ClickTypePreferences.shared.themeID = themeID
             UISelectionFeedbackGenerator().selectionChanged()
-            showToast("已切换为「\(themeID.displayName)」主题")
+            showToast("已切换为「\(themeID.displayName)」")
         } label: {
             VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(themeID.displayName)
+                        .font(AppStyle.serif(20))
+                        .foregroundColor(AppStyle.text)
+                    Text(themeID.tagline)
+                        .font(.system(size: 12))
+                        .foregroundColor(AppStyle.secondary)
+                    Spacer(minLength: 8)
+                    Text(isSelected ? "当前" : "")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(AppStyle.accent)
+                }
+
                 KeyboardThemePreview(theme: theme)
                     .frame(height: 148)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                HStack(alignment: .center, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(themeID.displayName)
-                            .font(.headline)
-                            .foregroundColor(.primary)
-                        Text(themeID.tagline)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundColor(isSelected ? .accentColor : Color(UIColor.tertiaryLabel))
-                }
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(isSelected ? AppStyle.accent : AppStyle.hairline, lineWidth: isSelected ? 1 : 0.5)
+                    )
             }
-            .padding(12)
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
+            .padding(.vertical, 16)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(themeID.displayName)主题")
+        .accessibilityLabel("\(themeID.displayName)饰面")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -127,27 +124,23 @@ private struct KeyboardThemePreview: View {
             let radius = min(theme.keyCornerRadius * 0.7, keyH / 2)
 
             ZStack(alignment: .top) {
-                LinearGradient(
-                    colors: [Color(theme.backgroundTop), Color(theme.backgroundBottom)],
-                    startPoint: UnitPoint(x: 0.1, y: 0),
-                    endPoint: UnitPoint(x: 0.9, y: 1)
-                )
+                Color(theme.backgroundColor)
 
                 VStack(spacing: 0) {
                     // 候选行
                     HStack(spacing: 10) {
                         Text("你好")
-                            .font(themeFont(13, .medium))
+                            .font(serifFont(14))
                             .foregroundColor(Color(theme.keyText))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
                                     .fill(Color(theme.candidateHighlightFill))
                             )
                         ForEach(["拟好", "你", "尼"], id: \.self) { word in
                             Text(word)
-                                .font(themeFont(13))
+                                .font(serifFont(14))
                                 .foregroundColor(Color(theme.keyText))
                         }
                         Spacer(minLength: 0)
@@ -190,12 +183,12 @@ private struct KeyboardThemePreview: View {
                                         .foregroundColor(Color(theme.secondaryText))
                                 )
                             keyCap("。", width: keyW, height: keyH, radius: radius)
-                            capShape(fill: theme.accentFill, radius: radius, stroked: false)
+                            capShape(fill: theme.functionKeyFill, radius: radius, stroked: true)
                                 .frame(width: keyW * 2.2, height: keyH)
                                 .overlay(
                                     Text("发送")
-                                        .font(themeFont(9, .semibold))
-                                        .foregroundColor(Color(theme.accentText))
+                                        .font(themeFont(9))
+                                        .foregroundColor(Color(theme.accent))
                                 )
                         }
                     }
@@ -207,17 +200,17 @@ private struct KeyboardThemePreview: View {
         .accessibilityHidden(true)
     }
 
-    /// 与键盘扩展同一套字体：经典=系统体，素墨=衬线/宋体，极光=圆体
-    private func themeFont(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> Font {
+    /// 与键盘扩展同一套字体：键位用无衬线，候选词用思源宋体
+    private func themeFont(_ size: CGFloat, _ weight: UIFont.Weight? = nil) -> Font {
         Font(theme.font(ofSize: size, weight: weight) as CTFont)
     }
 
+    private func serifFont(_ size: CGFloat) -> Font {
+        Font(theme.serifFont(ofSize: size) as CTFont)
+    }
+
     private var symbolWeight: Font.Weight {
-        switch theme.id {
-        case .classic: return .regular
-        case .ink: return .light
-        case .aurora: return .medium
-        }
+        theme.id == .paper ? .light : .regular
     }
 
     private func capShape(fill: UIColor, radius: CGFloat, stroked: Bool) -> some View {
@@ -227,7 +220,6 @@ private struct KeyboardThemePreview: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .stroke(Color(theme.keyStroke), lineWidth: stroked ? theme.keyStrokeWidth : 0)
             )
-            .shadow(color: Color(theme.keyShadow), radius: theme.keyShadowBlur / 2, x: 0, y: 0.6)
     }
 
     private func keyCap(_ label: String, width: CGFloat, height: CGFloat, radius: CGFloat) -> some View {

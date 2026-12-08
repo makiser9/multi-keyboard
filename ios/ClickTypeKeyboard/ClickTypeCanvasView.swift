@@ -133,7 +133,7 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     private var keys: [Key] = []
-    private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
+    private var theme = ClickTypeTheme.resolve(id: .carbon, dark: true)
     private var themeApplied = false
 
     // MARK: - Touch State
@@ -276,7 +276,7 @@ public final class ClickTypeCanvasView: UIView {
         super.layoutSubviews()
         rebuildKeys()
         drawerContainer.frame = bounds
-        let segH: CGFloat = 28
+        let segH: CGFloat = 32 // 系统分段控件的标准高度
         filterSeg.frame = CGRect(x: 8, y: 6, width: min(200, max(0, bounds.width - 16)), height: segH)
         let gridY = filterSeg.frame.maxY + 8
         drawerScroll.frame = CGRect(x: 8, y: gridY, width: max(0, bounds.width - 16), height: max(0, bounds.height - gridY))
@@ -287,7 +287,7 @@ public final class ClickTypeCanvasView: UIView {
 
     private func currentMetrics() -> Metrics {
         let compact = bounds.height < 190
-        let vGap: CGFloat = compact ? 6 : 11
+        let vGap: CGFloat = compact ? 6 : 10
         let topPad: CGFloat = compact ? 4 : 6
         let bottomPad: CGFloat = 4
         let keyH = max(24, (bounds.height - topPad - bottomPad - vGap * 3) / 4)
@@ -612,8 +612,8 @@ public final class ClickTypeCanvasView: UIView {
         let cols = max(4, Int(gridW / 74))
         let gap: CGFloat = 6
         let unitW = (gridW - CGFloat(cols - 1) * gap) / CGFloat(cols)
-        let cellH: CGFloat = 40
-        let font = theme.font(ofSize: 18)
+        let cellH: CGFloat = 44 // 点按热区不低于 44pt
+        let font = theme.serifFont(ofSize: 18)
 
         var col = 0
         var row = 0
@@ -691,12 +691,14 @@ public final class ClickTypeCanvasView: UIView {
             fill = pressed ? t.functionKeyPressedFill : t.functionKeyFill
             fg = t.functionKeyText
             if key.kind == .shift && shiftState != .off {
-                // Shift 生效时反白，与系统键盘一致
+                // Shift 生效：键面提亮一档，图标换成强调色
                 fill = t.functionKeyPressedFill
+                fg = t.accent
             }
         case .accent:
-            fill = pressed ? t.accentFill.withAlphaComponent(0.78) : t.accentFill
-            fg = t.accentText
+            // 动作型回车（发送 / 搜索 / 前往）：底色与功能键相同，只有文字用强调色
+            fill = pressed ? t.functionKeyPressedFill : t.functionKeyFill
+            fg = t.accent
         case .plain:
             fill = pressed ? t.functionKeyFill : .clear
             fg = t.keyText
@@ -712,16 +714,12 @@ public final class ClickTypeCanvasView: UIView {
         let path = UIBezierPath(roundedRect: key.frame, cornerRadius: radius)
 
         if key.style != .plain || pressed {
-            ctx.saveGState()
-            if key.style != .plain && t.keyShadow.cgColor.alpha > 0 {
-                ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: t.keyShadowBlur, color: t.keyShadow.cgColor)
-            }
+            // 纯平：只填色，不画投影
             ctx.setFillColor(fill.cgColor)
             ctx.addPath(path.cgPath)
             ctx.fillPath()
-            ctx.restoreGState()
 
-            if t.keyStrokeWidth > 0 && key.style != .plain && key.style != .accent {
+            if t.keyStrokeWidth > 0 && key.style != .plain {
                 let inset = t.keyStrokeWidth / 2
                 let strokePath = UIBezierPath(roundedRect: key.frame.insetBy(dx: inset, dy: inset), cornerRadius: max(0, radius - inset))
                 ctx.setStrokeColor(t.keyStroke.cgColor)
@@ -775,7 +773,7 @@ public final class ClickTypeCanvasView: UIView {
         let isWord = key.label.unicodeScalars.contains { $0.value > 0x7F }
         // 四字母键（PQRS / WXYZ）略收字号，给右上角角标留出空间
         let size: CGFloat = isWord ? 17 : (key.label.count >= 4 ? 18 : 20)
-        let font = theme.font(ofSize: m.compact ? min(size, 17) : size, weight: isWord ? .regular : .medium)
+        let font = theme.font(ofSize: m.compact ? min(size, 17) : size, weight: isWord ? nil : .medium)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .kern: isWord ? 0 : 1.2]
         let text = key.label as NSString
         let textSize = text.size(withAttributes: attrs)
@@ -819,8 +817,8 @@ public final class ClickTypeCanvasView: UIView {
             let isDigit = sym.count == 1 && sym.first?.isNumber == true
             return theme.font(ofSize: m.compact ? 20 : (isDigit ? 25 : 20))
         default:
-            // 文字功能键（123、重输、发送…）：强调底色上的字加一档字重，保证对比
-            return theme.font(ofSize: m.compact ? 14 : 16, weight: key.style == .accent ? .semibold : .regular)
+            // 文字功能键（123、重输、发送…）
+            return theme.font(ofSize: m.compact ? 14 : 16)
         }
     }
 
@@ -886,6 +884,54 @@ public final class ClickTypeCanvasView: UIView {
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = activeTouch, touches.contains(t) else { return }
         finishActiveTouch(commit: false)
+    }
+
+    // MARK: - 旁白（VoiceOver）
+    // 键位是画出来的，没有真实子视图；这里给每个键一个无障碍元素，旁白才能逐键朗读和触发
+    public override var accessibilityElements: [Any]? {
+        get {
+            if isDrawerVisible { return [drawerContainer] }
+            var elements: [Any] = []
+            for key in keys where key.kind != .globe {
+                let element = KeyAccessibilityElement(accessibilityContainer: self)
+                element.accessibilityFrameInContainerSpace = key.frame
+                element.accessibilityLabel = spokenLabel(for: key)
+                element.accessibilityTraits = .keyboardKey
+                let keyID = key.id
+                element.onActivate = { [weak self] in self?.activateKey(id: keyID) }
+                elements.append(element)
+            }
+            if !sideColumn.isHidden { elements.append(sideColumn) }
+            if !globeButton.isHidden { elements.append(globeButton) }
+            return elements
+        }
+        set { }
+    }
+
+    private func spokenLabel(for key: Key) -> String {
+        switch key.kind {
+        case .shift: return "上档"
+        case .backspace: return "删除"
+        case .space: return "空格"
+        case .returnKey: return returnKeyTitle
+        case .secondary: return "中英文切换"
+        case .emoji: return "表情"
+        case .symbols: return "符号"
+        default: return key.label
+        }
+    }
+
+    private func activateKey(id: String) {
+        guard let key = keys.first(where: { $0.id == id }) else { return }
+        cancelActiveTouch()
+        UIDevice.current.playInputClick()
+        if key.kind == .backspace {
+            onKeyAction?(.backspace)
+            return
+        }
+        activeKeyID = id
+        lastTouchPoint = CGPoint(x: key.frame.midX, y: key.frame.midY)
+        finishActiveTouch(commit: true)
     }
 
     private var activeKey: Key? {
@@ -1092,6 +1138,16 @@ public final class ClickTypeCanvasView: UIView {
 
 /// 系统键盘风格的按键放大气泡：上方圆角头部通过平滑曲线收束到键帽本体
 @MainActor
+/// 画布上单个键位的无障碍元素：旁白双击时触发对应按键
+private final class KeyAccessibilityElement: UIAccessibilityElement {
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        onActivate?()
+        return true
+    }
+}
+
 final class KeyCalloutView: UIView {
     private let shape = CAShapeLayer()
     private let label = UILabel()
@@ -1102,10 +1158,7 @@ final class KeyCalloutView: UIView {
         isOpaque = false
         backgroundColor = .clear
 
-        shape.shadowColor = UIColor.black.cgColor
-        shape.shadowOpacity = 0.22
-        shape.shadowRadius = 5
-        shape.shadowOffset = CGSize(width: 0, height: 2)
+        // 纯平：气泡不带投影，靠 0.5pt 细线和明度差从键盘上分出来
         shape.lineWidth = 0.5
         layer.addSublayer(shape)
 
@@ -1167,7 +1220,6 @@ final class KeyCalloutView: UIView {
 
         shape.frame = bounds
         shape.path = p.cgPath
-        shape.shadowPath = p.cgPath
 
         label.font = font
         label.text = text
@@ -1189,7 +1241,7 @@ final class T9SideColumnView: UIView {
     private var buttons: [UIButton] = []
     private var items: [String] = []
     private var monospaced = false
-    private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
+    private var theme = ClickTypeTheme.resolve(id: .carbon, dark: true)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1258,8 +1310,8 @@ final class T9SideColumnView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         scrollView.frame = bounds
-        // 一屏显示约 4 项，与键高节奏一致
-        let rowH = max(28, floor(bounds.height / 4))
+        // 竖屏每项 44pt（点按热区下限），横屏键盘矮，退到一屏 4 项但不低于 32pt
+        let rowH = bounds.height >= 140 ? CGFloat(44) : max(32, floor(bounds.height / 4))
         for (idx, btn) in buttons.enumerated() {
             btn.frame = CGRect(x: 0, y: CGFloat(idx) * rowH, width: bounds.width, height: rowH)
         }

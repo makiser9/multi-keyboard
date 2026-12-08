@@ -22,6 +22,7 @@
 		A1000014 /* ClickTypeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000016; };
 		A1000015 /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000017; };
 		A1000016 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B1000018; };
+		A1000017 /* ClickTypeSerifSC-Medium.otf in Resources */ = {isa = PBXBuildFile; fileRef = B1000019; };
 		A1000013 /* ClickTypeKeyboard.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C1000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 
 		A2000001 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001; };
@@ -37,6 +38,7 @@
 		A2000011 /* purekey_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1000011; };
 		A2000012 /* clicktype.pkdict in Resources */ = {isa = PBXBuildFile; fileRef = B1000012; };
 		A2000013 /* ClickTypeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000016; };
+		A2000014 /* ClickTypeSerifSC-Medium.otf in Resources */ = {isa = PBXBuildFile; fileRef = B1000019; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -82,6 +84,7 @@
 		B1000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/ClickTypeTheme.swift; sourceTree = "<group>"; };
 		B1000017 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeApp/ThemeGalleryView.swift; sourceTree = "<group>"; };
 		B1000018 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = ClickTypeApp/Assets.xcassets; sourceTree = "<group>"; };
+		B1000019 = {isa = PBXFileReference; lastKnownFileType = file; path = "Shared/Fonts/ClickTypeSerifSC-Medium.otf"; sourceTree = "<group>"; };
 
 		B2000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/KeyboardViewController.swift; sourceTree = "<group>"; };
 		B2000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/ClickTypeCanvasView.swift; sourceTree = "<group>"; };
@@ -100,7 +103,7 @@
 			children = (
 				B1000001, B1000002, B1000003, B1000004, B1000017, B1000018, B1000014, B1000015,
 				B2000001, B2000002, B2000003, B2000004, B2000005, B2000006,
-				B1000005, B1000006, B1000016, B1000013,
+				B1000005, B1000006, B1000016, B1000019, B1000013,
 				B1000007, B1000008, B1000009, B1000010, B1000011, B1000012,
 				C1000001, C1000002,
 			);
@@ -166,13 +169,13 @@
 		P1000002 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A1000012, A1000016);
+			files = (A1000012, A1000016, A1000017);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		P2000002 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A2000012);
+			files = (A2000012, A2000014);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
