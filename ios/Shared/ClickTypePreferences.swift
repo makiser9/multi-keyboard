@@ -12,6 +12,7 @@ public final class ClickTypePreferences {
         static let hapticEnabled = "clicktype.pref.hapticEnabled"
         static let localLearnEnabled = "clicktype.pref.localLearnEnabled"
         static let shuangpinEnabled = "clicktype.pref.shuangpinEnabled"
+        static let fuzzyEnabled = "clicktype.pref.fuzzyEnabled"
         static let keyboardLayout = "clicktype.pref.keyboardLayout"   // "qwerty" | "t9"
         static let voiceModuleEnabled = "clicktype.pref.voiceModuleEnabled"
         static let autoClearClipboard = "clicktype.pref.autoClearClipboard"
@@ -93,6 +94,12 @@ public final class ClickTypePreferences {
     public var shuangpinEnabled: Bool {
         get { defaults.bool(forKey: Keys.shuangpinEnabled) }
         set { defaults.set(newValue, forKey: Keys.shuangpinEnabled) }
+    }
+
+    /// 模糊音（z/zh、c/ch、s/sh、n/l、前后鼻音）。默认关闭：开启后会让精确拼写的候选略微靠后
+    public var fuzzyEnabled: Bool {
+        get { defaults.bool(forKey: Keys.fuzzyEnabled) }
+        set { defaults.set(newValue, forKey: Keys.fuzzyEnabled) }
     }
 
     /// 中文键盘布局：九键或全键盘。与主题一样双写，保证键盘内长按「中/英」切换在未开启完全访问时也能保存

@@ -23,6 +23,10 @@ from pkdict_format import (
     BIGRAM_STRUCT,
     BI_QMAX,
     BI_QMIN,
+    BIGRAM_BACKOFF_ID,
+    BIGRAM_BOS_ID,
+    BIGRAM_FLAG_BACKOFF,
+    FREQ_SCALE,
     ENTRY_ABBR,
     ENTRY_APOSTROPHE,
     ENTRY_ENGLISH,
@@ -216,7 +220,7 @@ def compile_pkdict(
             elif layer == "L3_EN":
                 en_count += 1
 
-    log_norm = math.log(max(1.0, float(total_freq) * 0.12))
+    log_norm = math.log(FREQ_SCALE)  # freq 列是 P * FREQ_SCALE，还原成真实对数概率
 
     # Assign canonical word_id (0 .. word_count - 1) sorted by max frequency descending
     word_best_info: dict[str, tuple[int, str, int]] = {}  # word -> (best_freq, best_py, word_flags)
@@ -356,7 +360,7 @@ def compile_pkdict(
     t_trie1 = time.perf_counter()
 
     # 3. Parse & quantize 2-gram transition table sorted by (prev_word_id, next_word_id)
-    bigram_records: list[tuple[int, int, int]] = []
+    bigram_records: list[tuple[int, int, int, int]] = []
     seen_bg: set[tuple[int, int]] = set()
     with bigrams_tsv.open("r", encoding="utf-8") as f:
         for raw in f:
@@ -367,18 +371,18 @@ def compile_pkdict(
             if len(parts) < 3:
                 continue
             w1, w2, lp_s = parts[0], parts[1], parts[2]
-            id1 = word_to_id.get(w1)
-            id2 = word_to_id.get(w2)
+            id1 = BIGRAM_BOS_ID if w1 == "<s>" else word_to_id.get(w1)
+            id2 = BIGRAM_BACKOFF_ID if w2 == "<bo>" else word_to_id.get(w2)
             if id1 is None or id2 is None or (id1, id2) in seen_bg:
                 continue
             seen_bg.add((id1, id2))
             q_prob = quantize_u8(float(lp_s), BI_QMIN, BI_QMAX)
-            bigram_records.append((id1, id2, q_prob))
+            bigram_records.append((id1, id2, q_prob, BIGRAM_FLAG_BACKOFF if w2 == "<bo>" else 0))
 
     bigram_records.sort(key=lambda rec: (rec[0], rec[1]))
     bigram_bytes = bytearray()
-    for id1, id2, qp in bigram_records:
-        bigram_bytes.extend(BIGRAM_STRUCT.pack(id1, id2, qp, 0, 0))
+    for id1, id2, qp, bflags in bigram_records:
+        bigram_bytes.extend(BIGRAM_STRUCT.pack(id1, id2, qp, bflags, 0))
 
     # 4. Assemble 64-byte aligned binary sections
     body = bytearray()

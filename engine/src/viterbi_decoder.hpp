@@ -14,6 +14,10 @@ namespace purekey {
 class ViterbiDecoder {
 public:
     static constexpr size_t kBeamWidth = 8;
+    // 以下三个常数在真实语句开发集上调得（见 tools/lm_builder/README.md）
+    static constexpr float kWordPenalty = -1.0f;        // 每多切一个词的代价，略偏向长词
+    static constexpr float kFuzzyExtraPenalty = -2.0f;  // 模糊音不该盖过精确拼写
+    static constexpr float kTypoExtraPenalty = -3.0f;   // 邻键纠错同理：只在原拼写讲不通时才胜出
 
     ViterbiDecoder() = default;
 
@@ -55,7 +59,8 @@ private:
         std::string word;
         std::string syll;
         std::string raw_key;
-        float score = 0.0f;
+        float lm_logp = 0.0f; // 一元对数概率；有二元搭配时由 ln P(词|前词) 取代
+        float score = 0.0f;   // 语言模型之外的加减分（键数、纠错惩罚、用户调频）
         bool is_sep = false;
         bool is_english = false;
     };
@@ -85,7 +90,7 @@ private:
     UserLearningStore user_store_;
 
     bool shuangpin_enabled_ = false;
-    bool fuzzy_enabled_ = true;
+    bool fuzzy_enabled_ = false; // 模糊音默认关闭，由用户在设置里打开
 
     std::string raw_keys_;
     std::vector<TouchKeySample> touches_;

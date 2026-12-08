@@ -24,10 +24,19 @@ ENTRY_ENGLISH = 0x08
 ENTRY_APOSTROPHE = 0x10
 
 # Quantization ranges (Heafield 2011 / KenLM 8-bit linear logP quantization)
-UNI_QMIN = -13.5
-UNI_QMAX = -0.8
-BI_QMIN = -6.5
-BI_QMAX = -0.15
+# 词频与搭配都存真实的自然对数概率（由 tools/lm_builder/train_lm.py 从语料统计得到）
+UNI_QMIN = -23.5
+UNI_QMAX = -1.5
+BI_QMIN = -16.0
+BI_QMAX = 0.0
+
+# unigrams.tsv 的 freq 列 = P(词, 读音) * FREQ_SCALE
+FREQ_SCALE = 10_000_000_000
+
+# 二元表里的两个保留词号：分句开头 <s> 作为前词；<bo> 作为后词时，该条存的是前词的回退权重
+BIGRAM_BOS_ID = 0xFFFFFFFE
+BIGRAM_BACKOFF_ID = 0xFFFFFFFF
+BIGRAM_FLAG_BACKOFF = 0x01
 
 # Little-endian 192-byte PKDictHeader struct format
 # 4s I I I Q I I  Q Q Q I I  Q Q I I  Q Q Q  Q I I  I I f f f f  40s

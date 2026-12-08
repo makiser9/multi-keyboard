@@ -222,6 +222,7 @@ void MMapDict::top_next_words(uint32_t prev_word_id, size_t limit, std::vector<N
     for (uint32_t idx = static_cast<uint32_t>(lo);
          idx < hdr_->bigram_count && bigrams_[idx].prev_word_id == prev_word_id;
          ++idx) {
+        if (bigrams_[idx].next_word_id >= hdr_->word_count) continue; // 回退权重条目不是真实后词
         all_hits.push_back(NextWordHit{bigrams_[idx].next_word_id, bi_lut_[bigrams_[idx].q_prob]});
     }
     std::sort(all_hits.begin(), all_hits.end(), [](const NextWordHit& a, const NextWordHit& b) {

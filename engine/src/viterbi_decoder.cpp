@@ -442,10 +442,8 @@ void ViterbiDecoder::redecode() {
             if ((post.entry_flags & kEntryAbbr) && !allow_abbr) continue;
             if ((post.entry_flags & kEntryEnglish) && (t9_enabled_ || !(i == 0 && j == n))) continue;
 
-            const auto& went = dict_.word_entry(post.word_id);
             const std::string_view w_sv = dict_.word_str(post.word_id);
             const float base_lp = dict_.unigram_logp(post.q_weight);
-            const bool is_multi = (went.word_char_len >= 2);
 
             float apo_pen = 0.0f;
             if ((post.entry_flags & kEntryApostrophe) && !explicit_apostrophe_span) {
@@ -453,8 +451,7 @@ void ViterbiDecoder::redecode() {
                 apo_pen = -0.55f;
             }
 
-            const float span_bonus = static_cast<float>(span_chars) * (shuangpin_enabled_ ? 2.15f : 1.55f)
-                                   + (is_multi ? 2.65f : 0.0f);
+            const float span_bonus = static_cast<float>(span_chars) * (shuangpin_enabled_ ? 2.15f : 1.55f);
             const float u_boost = user_store_.get_decayed_boost(lookup_key, w_sv);
 
             DagEdge edge;
@@ -463,7 +460,8 @@ void ViterbiDecoder::redecode() {
             edge.word.assign(w_sv);
             edge.syll = override_syll.empty() ? std::string(dict_.pinyin_cstr(post.word_id)) : std::string(override_syll);
             edge.raw_key.assign(lookup_key);
-            edge.score = base_lp + span_bonus + extra_penalty + apo_pen + u_boost - static_cast<float>(added) * 0.12f;
+            edge.lm_logp = base_lp;
+            edge.score = span_bonus + extra_penalty + apo_pen + u_boost;
             edge.is_sep = false;
             edge.is_english = (post.entry_flags & kEntryEnglish) != 0;
             dag[i].push_back(std::move(edge));
@@ -642,7 +640,7 @@ void ViterbiDecoder::redecode() {
                 for (const auto& fv : fuzzy_buf) {
                     const PostingView fpv = dict_.exact_lookup(fv.key);
                     if (fpv.count > 0) {
-                        add_posting_edges(i, j, fv.key, fpv, fv.penalty, false, false, {});
+                        add_posting_edges(i, j, fv.key, fpv, fv.penalty + kFuzzyExtraPenalty, false, false, {});
                     }
                 }
             }
@@ -664,7 +662,7 @@ void ViterbiDecoder::redecode() {
                                 const auto& post = spv.data[k];
                                 if ((post.entry_flags & kEntryPhrase) && !(post.entry_flags & kEntryAbbr)) {
                                     PostingView single_pv{&post, 1, spv.key_flags};
-                                    add_posting_edges(i, j, cand_key, single_pv, tsample.alts[a].logp_penalty, false, false, {});
+                                    add_posting_edges(i, j, cand_key, single_pv, tsample.alts[a].logp_penalty + kTypoExtraPenalty, false, false, {});
                                     break;
                                 }
                             }
@@ -708,6 +706,7 @@ void ViterbiDecoder::redecode() {
         std::vector<std::string> sylls;
     };
 
+    const size_t beam_w = kBeamWidth;
     std::vector<std::vector<Hypothesis>> beams(n + 1);
     Hypothesis init_h;
     init_h.score = 0.0f;
@@ -717,24 +716,29 @@ void ViterbiDecoder::redecode() {
     for (size_t i = 0; i < n; ++i) {
         if (beams[i].empty()) continue;
         for (const auto& cur : beams[i]) {
+            float backoff = 0.0f;
+            bool backoff_ready = false;
             for (const auto& edge : dag[i]) {
                 if (edge.is_sep) {
                     beams[edge.to].push_back(cur);
                     continue;
                 }
 
-                float bg_bonus = 0.0f;
-                if (cur.last_wid >= 0 && edge.word_id >= 0) {
-                    float bi_lp = 0.0f;
-                    if (dict_.lookup_bigram(static_cast<uint32_t>(cur.last_wid),
-                                            static_cast<uint32_t>(edge.word_id), bi_lp)) {
-                        bg_bonus = 4.25f + bi_lp; // Positive contextual transition gain
+                // 语言模型得分：有搭配记录用 ln P(词|前词)，否则回退到 ln bow(前词) + ln P(词)
+                float lm = 0.0f;
+                if (edge.word_id >= 0) {
+                    const uint32_t prev = cur.last_wid >= 0 ? static_cast<uint32_t>(cur.last_wid) : MMapDict::kBigramBos;
+                    if (!dict_.lookup_bigram(prev, static_cast<uint32_t>(edge.word_id), lm)) {
+                        if (!backoff_ready) {
+                            backoff = dict_.backoff_logp(prev);
+                            backoff_ready = true;
+                        }
+                        lm = backoff + edge.lm_logp;
                     }
                 }
 
-                constexpr float kStepPenalty = -1.15f;
                 Hypothesis nxt;
-                nxt.score = cur.score + edge.score + bg_bonus + kStepPenalty;
+                nxt.score = cur.score + lm + edge.score + kWordPenalty;
                 nxt.last_wid = edge.word_id;
                 nxt.words = cur.words;
                 nxt.words.push_back(WordStep{edge.word, edge.raw_key, edge.to, edge.is_english});
@@ -746,19 +750,19 @@ void ViterbiDecoder::redecode() {
 
         // Prune & deduplicate beams downstream to maintain strict O(N * B) latency
         for (size_t pos = i + 1; pos <= n; ++pos) {
-            if (beams[pos].size() > kBeamWidth * 2) {
+            if (beams[pos].size() > beam_w * 2) {
                 std::sort(beams[pos].begin(), beams[pos].end(), [](const Hypothesis& a, const Hypothesis& b) {
                     return a.score > b.score;
                 });
                 std::vector<Hypothesis> pruned;
-                pruned.reserve(kBeamWidth);
+                pruned.reserve(beam_w);
                 std::unordered_set<std::string> seen;
                 for (auto& h : beams[pos]) {
                     std::string joined;
                     for (const auto& w : h.words) joined += w.word;
                     if (seen.insert(joined).second) {
                         pruned.push_back(std::move(h));
-                        if (pruned.size() >= kBeamWidth) break;
+                        if (pruned.size() >= beam_w) break;
                     }
                 }
                 beams[pos] = std::move(pruned);
@@ -778,7 +782,7 @@ void ViterbiDecoder::redecode() {
             for (const auto& w : h.words) joined += w.word;
             if (!joined.empty() && seen_full.insert(joined).second) {
                 n_best.push_back(std::move(h));
-                if (n_best.size() >= kBeamWidth) break;
+                if (n_best.size() >= beam_w) break;
             }
         }
     }
@@ -881,7 +885,8 @@ void ViterbiDecoder::redecode() {
         if (last_committed_wid_ >= 0) {
             float blp = 0.0f;
             if (dict_.lookup_bigram(static_cast<uint32_t>(last_committed_wid_), post.word_id, blp)) {
-                bg_boost = (4.25f + blp) * 6.0f;
+                // 上文让这个词比平时常见多少（对数），封顶后放大到候选排序的量级
+                bg_boost = std::clamp(blp - dict_.unigram_logp(post.q_weight), 0.0f, 4.0f) * 6.0f;
             }
         }
         const float u_boost = user_store_.get_decayed_boost(lookup_full, w_sv) * 8.0f;

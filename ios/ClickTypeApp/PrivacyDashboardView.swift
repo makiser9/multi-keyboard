@@ -10,6 +10,7 @@ struct PrivacyDashboardView: View {
     @State private var hapticOn = ClickTypePreferences.shared.hapticEnabled
     @State private var learnOn = ClickTypePreferences.shared.localLearnEnabled
     @State private var shuangpinOn = ClickTypePreferences.shared.shuangpinEnabled
+    @State private var fuzzyOn = ClickTypePreferences.shared.fuzzyEnabled
     @State private var voicePluginOn = ClickTypePreferences.shared.voiceModuleEnabled
     @State private var techPackOn = ClickTypePreferences.shared.techDomainPackEnabled
     @State private var autoClearOn = ClickTypePreferences.shared.autoClearClipboard
@@ -208,6 +209,11 @@ struct PrivacyDashboardView: View {
                     Divider()
                     prefToggleRow("小鹤双拼模式", subtitle: "基于拼写运算映射声韵母，零词库膨胀", isOn: $shuangpinOn) {
                         ClickTypePreferences.shared.shuangpinEnabled = $0
+                        engine.syncPreferences()
+                    }
+                    Divider()
+                    prefToggleRow("模糊音", subtitle: "z/zh、c/ch、s/sh、n/l、前后鼻音不分时开启", isOn: $fuzzyOn) {
+                        ClickTypePreferences.shared.fuzzyEnabled = $0
                         engine.syncPreferences()
                     }
                     Divider()

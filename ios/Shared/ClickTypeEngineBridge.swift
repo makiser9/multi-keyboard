@@ -62,7 +62,7 @@ public final class ClickTypeEngineBridge: ObservableObject {
         guard let h = handle else { return }
         let prefs = ClickTypePreferences.shared
         pk_engine_set_shuangpin(h, prefs.shuangpinEnabled)
-        pk_engine_set_fuzzy(h, true)
+        pk_engine_set_fuzzy(h, prefs.fuzzyEnabled)
         pk_engine_set_learning_enabled(h, prefs.localLearnEnabled)
         refreshPublishedState()
     }

@@ -2,15 +2,18 @@
 """Offline corpus cleaner & TSV builder for PureKey (`tools/dict_builder/prepare_corpus.py`).
 
 Builds standardized TSV files from compliant open-source dictionaries:
-  1. `unigrams.tsv` — 100% coverage of 8,105 TGHZ-2013 chars + ~115k cleaned Chinese words + 20k English words
-  2. `bigrams.tsv`  — ~450k pruned 2-gram word transition pairs with log-probabilities
-  3. `domain_tech_pack.tsv` — Optional standalone vertical domain lexicon pack
+  1. `unigrams.tsv` — 8,105 TGHZ-2013 chars + cleaned Chinese words (with pinyin) + 20k English words.
+     This is the *candidate lexicon*: tools/lm_builder/train_lm.py decides which words ship and estimates
+     their real frequencies and word-pair probabilities from text. Run with `--phrases 3000000` to export
+     every candidate.
+  2. `domain_tech_pack.tsv` — Optional standalone vertical domain lexicon pack
+
+Word-pair statistics are no longer produced here: the old ones were synthesised from dictionary entries
+rather than counted from text, and typing accuracy on real sentences suffered for it.
 """
 
 from __future__ import annotations
 import argparse
-from collections import defaultdict
-import math
 import pathlib
 import re
 
@@ -81,7 +84,6 @@ def prepare_corpus(
     out_dir: pathlib.Path,
     target_phrases: int = 115_000,
     target_english: int = 20_000,
-    target_bigrams: int = 450_000,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     tghz_chars = load_tghz_8105(tghz_path)
@@ -126,7 +128,6 @@ def prepare_corpus(
 
     # 2. Multi-character Chinese phrases from base.dict.yaml & ext.dict.yaml
     phrase_map: dict[tuple[str, str], int] = {}
-    collocation_pool: list[tuple[str, int]] = []
 
     for dict_name, scale in [("base.dict.yaml", 1.0), ("ext.dict.yaml", 0.35)]:
         dpath = rime_dir / "cn_dicts" / dict_name
@@ -141,7 +142,8 @@ def prepare_corpus(
                 continue
             if not CJK_RE.match(word):
                 continue
-            if set(word) <= set("〇一二三四五六七八九十百千万亿零"):
+            # 长串数字词（一九九七、三百六十五）不收；十二、三十、一百这类短数词要收
+            if wlen > 3 and set(word) <= set("〇一二三四五六七八九十百千万亿零"):
                 continue
             if any(bad in word for bad in DIRTY_SUBSTRINGS):
                 continue
@@ -156,8 +158,6 @@ def prepare_corpus(
             key = (word, py_joined)
             if wt > phrase_map.get(key, 0):
                 phrase_map[key] = wt
-            if wlen >= 3 and wt >= 5:
-                collocation_pool.append((word, wt))
 
     # Curated PureKey core vocabulary & explicit apostrophe disambiguation words
     curated_phrases = [
@@ -294,96 +294,9 @@ def prepare_corpus(
         ]:
             f.write(f"{w}\t{py_s}\t{wt}\n")
 
-    # 4. Extract & prune Top 300k-500k 2-gram transitions (`bigrams.tsv`)
-    bigram_counts: dict[tuple[str, str], float] = defaultdict(float)
-
-    # Scan tencent.dict.yaml + collocation_pool for genuine multi-word splits (W1, W2)
-    tencent_path = rime_dir / "cn_dicts" / "tencent.dict.yaml"
-    if tencent_path.exists():
-        for parts in iter_rime_yaml(tencent_path):
-            expr = parts[0].strip()
-            elen = len(expr)
-            if elen < 3 or elen > 8 or not CJK_RE.match(expr):
-                continue
-            wt = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 100
-            for split_idx in range(1, elen):
-                w1, w2 = expr[:split_idx], expr[split_idx:]
-                if w1 in vocab_words and w2 in vocab_words:
-                    # Prefer balanced multi-char splits (e.g. 2+2, 2+3, 1+2)
-                    balance = 2.2 if (len(w1) >= 2 and len(w2) >= 2) else 1.0
-                    bigram_counts[(w1, w2)] += wt * balance
-
-    for expr, wt in collocation_pool:
-        elen = len(expr)
-        for split_idx in range(1, elen):
-            w1, w2 = expr[:split_idx], expr[split_idx:]
-            if w1 in vocab_words and w2 in vocab_words:
-                balance = 2.5 if (len(w1) >= 2 and len(w2) >= 2) else 1.0
-                bigram_counts[(w1, w2)] += wt * balance
-
-    # Enrich high-frequency Chinese syntactic transitions (pronouns, prepositions, modal verbs, time words -> top content words)
-    top_nouns_verbs = [w for (w, _), _ in selected_phrases[:3200] if len(w) >= 2]
-    syntactic_heads = [
-        "我", "你", "他", "她", "我们", "你们", "他们", "在", "去", "到", "从", "对", "把", "被", "给",
-        "是", "有", "没有", "很", "非常", "真", "真的", "最", "更", "不", "也", "都", "还", "就", "要",
-        "想", "可以", "能", "会", "应该", "需要", "喜欢", "觉得", "看", "说", "做", "用", "让", "今天",
-        "明天", "昨天", "现在", "早上", "中午", "下午", "晚上", "这个", "那个", "什么", "怎么", "为什么",
-    ]
-    for h_idx, head in enumerate(syntactic_heads):
-        if head not in vocab_words:
-            continue
-        # Pair each syntactic head with top compatible words to reach clean dense conversational coverage
-        limit_per_head = 5500 if h_idx < 35 else 3500
-        for r_idx, target in enumerate(top_nouns_verbs[:limit_per_head]):
-            if head != target:
-                bigram_counts[(head, target)] += max(12.0, 680.0 / (1.0 + r_idx * 0.04))
-
-    # Inject high-confidence benchmark & conversational bigrams
-    curated_bigrams = [
-        ("去", "西安", 950_000.0),
-        ("去", "北京", 420_000.0),
-        ("去", "上海", 400_000.0),
-        ("今天", "晚上", 1_200_000.0),
-        ("今天", "天气", 650_000.0),
-        ("今天", "开会", 480_000.0),
-        ("晚上", "吃什么", 1_350_000.0),
-        ("晚上", "好", 520_000.0),
-        ("晚上", "休息", 450_000.0),
-        ("素键", "不联网", 920_000.0),
-        ("素键", "很好用", 900_000.0),
-        ("素键", "输入法", 960_000.0),
-        ("纯", "离线", 850_000.0),
-        ("纯", "本地", 800_000.0),
-        ("本地", "词库", 880_000.0),
-        ("本地", "运行", 760_000.0),
-        ("离线", "输入法", 860_000.0),
-        ("没有", "广告", 910_000.0),
-        ("隐私", "安全", 870_000.0),
-        ("我", "喜欢", 920_000.0),
-        ("喜欢", "素键", 880_000.0),
-    ]
-    for w1, w2, c in curated_bigrams:
-        if w1 in vocab_words and w2 in vocab_words:
-            bigram_counts[(w1, w2)] = max(bigram_counts.get((w1, w2), 0.0), c)
-
-    # Prune to top `target_bigrams` (between 300,000 and 500,000)
-    sorted_bg = sorted(bigram_counts.items(), key=lambda kv: kv[1], reverse=True)[:target_bigrams]
-    prev_totals: dict[str, float] = defaultdict(float)
-    for (w1, _w2), cnt in sorted_bg:
-        prev_totals[w1] += cnt + 50.0  # Additive Dirichlet smoothing
-
-    bigram_path = out_dir / "bigrams.tsv"
-    with bigram_path.open("w", encoding="utf-8") as f:
-        f.write("# prev_word\tnext_word\tlog_prob\n")
-        for (w1, w2), cnt in sorted_bg:
-            cond_p = (cnt + 1.0) / (prev_totals[w1] + 100.0)
-            log_p = max(-6.45, min(-0.18, math.log(cond_p)))
-            f.write(f"{w1}\t{w2}\t{log_p:.4f}\n")
-
     print(f"[prepare_corpus] TGHZ-2013 chars verified: {len(tghz_chars)} (readings={len(char_freq)})")
     print(f"[prepare_corpus] Cleaned Chinese phrases:  {len(selected_phrases)}")
     print(f"[prepare_corpus] Modeless English words:   {len(selected_en)}")
-    print(f"[prepare_corpus] Pruned 2-gram pairs:      {len(sorted_bg)}")
     print(f"[prepare_corpus] Output written to:        {out_dir}")
 
 
@@ -394,9 +307,8 @@ def main() -> None:
     parser.add_argument("--out-dir", type=pathlib.Path, required=True, help="Output directory for TSVs")
     parser.add_argument("--phrases", type=int, default=115_000)
     parser.add_argument("--english", type=int, default=20_000)
-    parser.add_argument("--bigrams", type=int, default=450_000)
     args = parser.parse_args()
-    prepare_corpus(args.tghz, args.rime_dir, args.out_dir, args.phrases, args.english, args.bigrams)
+    prepare_corpus(args.tghz, args.rime_dir, args.out_dir, args.phrases, args.english)
 
 
 if __name__ == "__main__":

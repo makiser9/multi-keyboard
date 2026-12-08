@@ -171,7 +171,17 @@ public:
         return bi_lut_[q];
     }
 
+    // 二元表保留词号：kBigramBos 作前词表示分句开头；(前词, kBigramBackoff) 存该前词的回退权重
+    static constexpr uint32_t kBigramBos = 0xFFFFFFFEu;
+    static constexpr uint32_t kBigramBackoff = 0xFFFFFFFFu;
+
     bool lookup_bigram(uint32_t prev_word_id, uint32_t next_word_id, float& out_logp) const noexcept;
+
+    // 前词没有收录这条搭配时，回退到一元概率要加的对数权重（没有记录则为 0）
+    inline float backoff_logp(uint32_t prev_word_id) const noexcept {
+        float lp = 0.0f;
+        return lookup_bigram(prev_word_id, kBigramBackoff, lp) ? lp : 0.0f;
+    }
     void top_next_words(uint32_t prev_word_id, size_t limit, std::vector<NextWordHit>& out) const;
     int32_t find_word_id(std::string_view surface_utf8) const;
 

@@ -6,7 +6,7 @@
 - **双模态渐进式权限解耦**：
   - **默认纯净打字态（无需开启完全访问）**：100% 本地 `mmap(PROT_READ)` 四层拼音词库、N-best Viterbi 整句解码、分段部分上屏、Goodman 二维高斯触点容错、小鹤双拼与指数衰减动态调频全部可用。
   - **按需免跳转纯离线语音态**：借道键盘内 `1x1 pt` 虚拟安全源（`https://clicktype-dictation.invalid/`）`WKWebView` 采集 `16kHz Int16 PCM`，喂入强制开启 `requiresOnDeviceRecognition = true` 与 `addsPunctuation = true` 的苹果端侧离线识别器，内置 `0.8s` 心跳与 `2.2s` 超时自断麦看门狗。
-- **极致性能与内存水位**：`clicktype.pkdict` 二进制镜像 **16.17 MB**（64B 对齐，`mmap` 只读洁净页），冷启动 `< 1ms`，单次击键解码 `P99 < 3ms`，常驻 Dirty RAM `< 25 MB`（远离 iOS 48 MB Jetsam 红线）。
+- **极致性能与内存水位**：`clicktype.pkdict` 二进制镜像 **约 48 MB**（64B 对齐，`mmap` 只读洁净页），冷启动 `< 1ms`，单次击键解码 `P99 < 3ms`，常驻 Dirty RAM `< 25 MB`（远离 iOS 48 MB Jetsam 红线）。
 
 ---
 
@@ -48,6 +48,13 @@
 
 ---
 
+## 语言模型与准确率
+
+词频和词语搭配概率从约 1.27 亿字的公开语料统计得到（27 万词、200 万条二元搭配，Witten-Bell 平滑），
+解码按 `ln P(词 | 前词)` 打分。精确拼写优先于邻键纠错；模糊音默认关闭，可在 App 的隐私面板里打开。
+在 6000 句不参与训练的真实语句上，全键盘整句首选命中率 60–76%，九键 42–64%。
+训练流程、语料来源和评测方法见 [tools/lm_builder/README.md](tools/lm_builder/README.md)。
+
 ## 目录结构
 
 ```text
@@ -55,7 +62,7 @@
 ├── ClickType_纯离线输入法原型.html       # Phase 1：完整单文件高还原交互与算法原型
 ├── tools/dict_builder/                   # Phase 2：离线词库清洗与 64B 对齐 .pkdict 二进制编译器
 │   ├── pkdict_format.py                  # PKDC 二进制头、CRC32 与 8-bit 量化规范
-│   ├── prepare_corpus.py                 # 8,105 规范字 + 11.5万高频词 + 2万英文 + 45万 2-gram 清洗
+│   ├── prepare_corpus.py                 # 8,105 规范字 + 雾凇拼音候选词 + 2万英文（候选词表）
 │   ├── build_pkdict.py                   # 空闲双向链表双数组 Trie 与二进制镜像构建器
 │   ├── verify_pkdict.py                  # mmap 零拷贝完整性、0 孤立节点与 8,105 字覆盖校验
 │   └── data/tghz2013_8105.txt            # 《通用规范汉字表》8,105 字权威基准表
@@ -82,6 +89,9 @@
 ## 快速构建与全链路验收
 
 ```bash
+# 0. 用仓库自带的语言模型数据生成词库 build/clicktype.pkdict（Xcode 工程引用这个文件）
+tools/build_dict.sh
+
 # 1. 编译 C++17 零拷贝解码引擎并运行回归与性能基准测试
 cmake -S engine -B build/engine
 cmake --build build/engine -j4

@@ -33,3 +33,8 @@ add_executable(bench_engine tests/bench_engine.cpp)
 target_link_libraries(bench_engine PRIVATE purekey_engine)
 target_include_directories(bench_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(bench_engine PRIVATE -Wall -Wextra -O3 -UNDEBUG)
+
+# 真实语句准确率评测（用法见 tools/lm_builder/README.md）
+add_executable(eval_accuracy tests/eval_accuracy.cpp)
+target_link_libraries(eval_accuracy PRIVATE purekey_engine)
+target_compile_options(eval_accuracy PRIVATE -Wall -Wextra -O3)

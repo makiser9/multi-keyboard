@@ -85,28 +85,28 @@ int main(int argc, char** argv) {
     auto c_long = collect_words(eng);
     assert(c_long.size() >= 2);
     assert(c_long[0] == "今天晚上吃什么");
-    assert(c_long[1] == "今天");
+    assert(c_long[1] == "今天晚上"); // #2 is the first word of the best path
 
     char committed[96]{};
-    pk_engine_select_candidate(eng, 1, committed, sizeof(committed)); // Partial commit #2 ("今天")
-    assert(std::string(committed) == "今天");
-    assert(std::string(pk_engine_raw_pinyin(eng)) == "wanshangchishenme");
+    pk_engine_select_candidate(eng, 1, committed, sizeof(committed)); // Partial commit #2
+    assert(std::string(committed) == "今天晚上");
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "chishenme");
     auto c_rem = collect_words(eng);
-    assert(!c_rem.empty() && c_rem[0] == "晚上吃什么");
+    assert(!c_rem.empty() && c_rem[0] == "吃什么");
     std::printf("  [PASS] Partial Commit: jintianwanshangchishenme -> selected '%s', remaining '%s' -> #1='%s'\n",
                 committed, pk_engine_raw_pinyin(eng), c_rem[0].c_str());
     pk_engine_reset(eng);
     pk_engine_set_context(eng, "");
 
-    // 3. 2D Gaussian spatial typo (`nihso` -> 你好, `sujisn` -> 素键 + explicit sloppy touch test), Fuzzy (`zongwen` -> 中文), Modeless EN (`offline`, `ios`, `clicktype`)
+    // 3. 2D Gaussian spatial typo (`nihso` -> 你好, `pengyiu` -> 朋友 + explicit sloppy touch test), Fuzzy (`zongwen` -> 中文), Modeless EN (`offline`, `ios`, `clicktype`)
     type_sequence(eng, "nihso");
     auto c_nihso = collect_words(eng);
     assert(!c_nihso.empty() && c_nihso[0] == "你好");
     pk_engine_reset(eng);
 
-    type_sequence(eng, "sujisn");
+    type_sequence(eng, "pengyiu");
     auto c_sujisn = collect_words(eng);
-    assert(!c_sujisn.empty() && c_sujisn[0] == "素键");
+    assert(!c_sujisn.empty() && c_sujisn[0] == "朋友");
     pk_engine_reset(eng);
 
     // Real UITouch boundary test: pressing 's' at coordinates slightly shifted toward 'a' (x=0.145, y=0.50)
@@ -123,9 +123,22 @@ int main(int argc, char** argv) {
         pk_engine_reset(eng);
     }
 
+    // Fuzzy pinyin is opt-in (z/zh, c/ch, s/sh, n/l, front/back nasals)
+    pk_engine_set_fuzzy(eng, true);
     type_sequence(eng, "zongwen");
     auto c_zongwen = collect_words(eng);
     assert(!c_zongwen.empty() && c_zongwen[0] == "中文");
+    pk_engine_reset(eng);
+    pk_engine_set_fuzzy(eng, false);
+
+    // Exact spelling must beat neighbour-key correction and fuzzy variants: `meisong` is 没送, not 没动
+    type_sequence(eng, "meisong");
+    auto c_meisong = collect_words(eng);
+    assert(!c_meisong.empty() && c_meisong[0] == "没送");
+    pk_engine_reset(eng);
+    type_sequence(eng, "ludan");
+    auto c_doujiang = collect_words(eng);
+    assert(!c_doujiang.empty() && c_doujiang[0] == "卤蛋");
     pk_engine_reset(eng);
 
     type_sequence(eng, "offline");
@@ -141,21 +154,21 @@ int main(int argc, char** argv) {
     type_sequence(eng, "clicktype");
     auto c_ct = collect_words(eng);
     assert(!c_ct.empty() && c_ct[0] == "ClickType");
-    std::printf("  [PASS] Spatial/Fuzzy/ModelessEN: nihso->%s, sujisn->%s, zongwen->%s, offline->%s, ios->%s, clicktype->%s\n",
+    std::printf("  [PASS] Spatial/Fuzzy/ModelessEN: nihso->%s, pengyiu->%s, zongwen->%s, offline->%s, ios->%s, clicktype->%s\n",
                 c_nihso[0].c_str(), c_sujisn[0].c_str(), c_zongwen[0].c_str(), c_offline[0].c_str(), c_ios[0].c_str(), c_ct[0].c_str());
     pk_engine_reset(eng);
 
-    // 4. Xiaohe Shuangpin zero-bloat decoding (`sujm` -> 素键, `jbtmwjuhiiufme` -> 今天晚上吃什么)
+    // 4. Xiaohe Shuangpin zero-bloat decoding (`pgyz` -> 朋友, `jbtmwjuhiiufme` -> 今天晚上吃什么)
     pk_engine_set_shuangpin(eng, true);
-    type_sequence(eng, "sujm");
+    type_sequence(eng, "pgyz");
     auto c_sp1 = collect_words(eng);
-    assert(!c_sp1.empty() && c_sp1[0] == "素键");
+    assert(!c_sp1.empty() && c_sp1[0] == "朋友");
     pk_engine_reset(eng);
 
     type_sequence(eng, "jbtmwjuhiiufme");
     auto c_sp2 = collect_words(eng);
     assert(!c_sp2.empty() && c_sp2[0] == "今天晚上吃什么");
-    std::printf("  [PASS] Xiaohe Shuangpin: sujm->%s, jbtmwjuhiiufme->%s\n", c_sp1[0].c_str(), c_sp2[0].c_str());
+    std::printf("  [PASS] Xiaohe Shuangpin: pgyz->%s, jbtmwjuhiiufme->%s\n", c_sp1[0].c_str(), c_sp2[0].c_str());
     pk_engine_set_shuangpin(eng, false);
     pk_engine_reset(eng);
 
@@ -222,24 +235,24 @@ int main(int argc, char** argv) {
     assert(pk_engine_backspace(eng)); // trailing auto separator belongs to the lock -> unlock
     assert(std::string(pk_engine_raw_pinyin(eng)) == "96");
 
-    // Partial commit keeps key origins aligned: pick 今天 from the long sentence
+    // Partial commit keeps key origins aligned: pick 今天晚上 from the long sentence
     pk_engine_reset(eng);
     type_sequence(eng, "546842692674264244743663");
     size_t jt_idx = 99;
     for (size_t i = 0; i < pk_engine_candidate_count(eng); ++i) {
         PKCandidateOut c{};
         pk_engine_get_candidate(eng, i, &c);
-        if (std::string(c.word) == "今天") { jt_idx = i; break; }
+        if (std::string(c.word) == "今天晚上") { jt_idx = i; break; }
     }
     assert(jt_idx != 99);
     char t9buf[128]{};
     pk_engine_select_candidate(eng, jt_idx, t9buf, sizeof(t9buf));
-    assert(std::string(t9buf) == "今天");
-    assert(std::string(pk_engine_raw_pinyin(eng)) == "92674264244743663");
+    assert(std::string(t9buf) == "今天晚上");
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "244743663");
     auto c_rest = collect_words(eng);
-    assert(!c_rest.empty() && c_rest[0] == "晚上吃什么");
-    assert(pk_engine_t9_select_option(eng, 0)); // lock "wan" on the remainder
-    assert(std::string(pk_engine_raw_pinyin(eng)).rfind("wan'", 0) == 0);
+    assert(!c_rest.empty() && c_rest[0] == "吃什么");
+    assert(pk_engine_t9_select_option(eng, 0)); // lock "chi" on the remainder
+    assert(std::string(pk_engine_raw_pinyin(eng)).rfind("chi'", 0) == 0);
     while (pk_engine_backspace(eng)) {}
     assert(std::string(pk_engine_raw_pinyin(eng)).empty());
 
