@@ -133,7 +133,7 @@ public final class OfflineWebAudioDictationController: NSObject {
             onStateChange?(.unavailable(reason: "请先打开「ClickType」主应用完成一次性麦克风与本地语音识别授权"))
             return
         }
-        guard AVAudioApplication.shared.recordPermission == .granted else {
+        guard AVAudioSession.sharedInstance().recordPermission == .granted else {
             onStateChange?(.unavailable(reason: "请先在「ClickType」主应用中授予麦克风采音权限"))
             return
         }

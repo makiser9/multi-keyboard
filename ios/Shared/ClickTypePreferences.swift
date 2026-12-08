@@ -37,13 +37,24 @@ public final class ClickTypePreferences {
 
     /// 外观与主题两项采用「共享容器 + 进程私有」双写：
     /// 这样即使未开启完全访问，在键盘内切换的主题也能在扩展私有沙盒里保存下来
+    /// 两处都带写入时间戳，读取时以最新一次写入为准（共享容器写入被系统丢弃时，私有值不会被旧的共享值盖住）
     private func dualString(forKey key: String) -> String? {
-        groupDefaults?.string(forKey: key) ?? UserDefaults.standard.string(forKey: key)
+        let local = UserDefaults.standard
+        let groupValue = groupDefaults?.string(forKey: key)
+        let localValue = local.string(forKey: key)
+        guard let groupValue else { return localValue }
+        guard let localValue else { return groupValue }
+        let groupStamp = groupDefaults?.double(forKey: key + ".updatedAt") ?? 0
+        let localStamp = local.double(forKey: key + ".updatedAt")
+        return localStamp > groupStamp ? localValue : groupValue
     }
 
     private func setDualString(_ value: String, forKey key: String) {
+        let stamp = Date().timeIntervalSince1970
         groupDefaults?.set(value, forKey: key)
+        groupDefaults?.set(stamp, forKey: key + ".updatedAt")
         UserDefaults.standard.set(value, forKey: key)
+        UserDefaults.standard.set(stamp, forKey: key + ".updatedAt")
     }
 
     /// 外观模式："system"（跟随系统）| "light" | "dark"

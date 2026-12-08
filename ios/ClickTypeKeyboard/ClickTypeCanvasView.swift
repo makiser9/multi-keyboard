@@ -103,6 +103,7 @@ public final class ClickTypeCanvasView: UIView {
 
     private var keys: [Key] = []
     private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
+    private var themeApplied = false
 
     // MARK: - Touch State
     private var activeTouch: UITouch?
@@ -175,6 +176,9 @@ public final class ClickTypeCanvasView: UIView {
     }
 
     public func applyTheme(_ theme: ClickTypeTheme) {
+        // 主题未变时不重建抽屉按钮，避免打断正在进行的点按
+        if themeApplied && theme.id == self.theme.id && theme.isDark == self.theme.isDark { return }
+        themeApplied = true
         self.theme = theme
         callout.apply(theme: theme)
         filterSeg.overrideUserInterfaceStyle = theme.isDark ? .dark : .light
@@ -375,7 +379,7 @@ public final class ClickTypeCanvasView: UIView {
         }
         if showsComma {
             let comma = isEnglish ? "," : "，"
-            appendBottom("sym:\(comma)", .symbol(comma), label: comma, symbol: nil, width: wPunct, style: .character)
+            appendBottom("punct:\(comma)", .symbol(comma), label: comma, symbol: nil, width: wPunct, style: .character)
         }
         let spaceLabel: String = {
             if spaceDragged { return "‹  移动光标  ›" }
@@ -384,7 +388,7 @@ public final class ClickTypeCanvasView: UIView {
         }()
         appendBottom("fn:space", .space, label: spaceLabel, symbol: nil, width: wSpace, style: .character)
         let period = isEnglish ? "." : "。"
-        appendBottom("sym:\(period)", .symbol(period), label: period, symbol: nil, width: wPunct, style: .character)
+        appendBottom("punct:\(period)", .symbol(period), label: period, symbol: nil, width: wPunct, style: .character)
         let returnStyle: KeyStyle = (returnKeyIsAction && returnKeyEnabled) ? .accent : .function
         appendBottom("fn:return", .returnKey, label: returnKeyTitle, symbol: nil, width: wReturn, style: returnStyle)
 
@@ -598,7 +602,10 @@ public final class ClickTypeCanvasView: UIView {
         for t in touches {
             // 新手指落下：立即提交上一指正在按住的键（系统键盘的 rollover 行为）
             if activeTouch != nil {
+                let layerBefore = layerMode
                 finishActiveTouch(commit: true)
+                // 上一指的提交切换了面板（如符号面板敲空格回到字母）：新手指瞄准的是旧版式，丢弃本次落点
+                if layerMode != layerBefore { continue }
             }
             beginTouch(t)
         }

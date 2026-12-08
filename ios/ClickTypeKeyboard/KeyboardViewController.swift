@@ -460,7 +460,8 @@ public final class KeyboardViewController: UIInputViewController {
         let now = Date().timeIntervalSinceReferenceDate
         switch canvasView.shiftState {
         case .off:
-            canvasView.shiftState = .once
+            // 自动大写状态下的双击：第一下关闭、第二下紧随其后，同样视为锁定大写
+            canvasView.shiftState = (now - lastShiftTapAt < 0.35) ? .locked : .once
         case .once:
             // 0.35s 内双击锁定大写，否则关闭
             canvasView.shiftState = (now - lastShiftTapAt < 0.35) ? .locked : .off
@@ -543,7 +544,11 @@ public final class KeyboardViewController: UIInputViewController {
             wantsLatin = false
         }
         if wantsLatin && !canvasView.isEnglish {
-            commitRawComposition()
+            // 此时代理已指向新输入框：未上屏的拼音属于上一个输入框，直接丢弃而不是写进新输入框
+            engine.resetComposition()
+            engine.setContext("")
+            lastCommittedTail = ""
+            setDrawerOpen(false)
             canvasView.isEnglish = true
             englishForcedByField = true
         } else if !wantsLatin && englishForcedByField && engineReady {

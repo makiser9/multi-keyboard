@@ -14,7 +14,7 @@ struct PrivacyDashboardView: View {
     @State private var techPackOn = ClickTypePreferences.shared.techDomainPackEnabled
     @State private var autoClearOn = ClickTypePreferences.shared.autoClearClipboard
 
-    @State private var micAuthorized: Bool = (AVAudioApplication.shared.recordPermission == .granted)
+    @State private var micAuthorized: Bool = (AVAudioSession.sharedInstance().recordPermission == .granted)
     @State private var speechAuthorized: Bool = (SFSpeechRecognizer.authorizationStatus() == .authorized)
     @State private var onDeviceSpeechReady: Bool = (SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))?.supportsOnDeviceRecognition ?? false)
 
@@ -370,13 +370,13 @@ struct PrivacyDashboardView: View {
 
     private func refreshMetrics() {
         metrics = engine.currentMetrics()
-        micAuthorized = (AVAudioApplication.shared.recordPermission == .granted)
+        micAuthorized = (AVAudioSession.sharedInstance().recordPermission == .granted)
         speechAuthorized = (SFSpeechRecognizer.authorizationStatus() == .authorized)
         onDeviceSpeechReady = (SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))?.supportsOnDeviceRecognition ?? false)
     }
 
     private func requestOfflineVoicePermissions() {
-        AVAudioApplication.requestRecordPermission { grantedMic in
+        AVAudioSession.sharedInstance().requestRecordPermission { grantedMic in
             SFSpeechRecognizer.requestAuthorization { status in
                 DispatchQueue.main.async {
                     self.micAuthorized = grantedMic

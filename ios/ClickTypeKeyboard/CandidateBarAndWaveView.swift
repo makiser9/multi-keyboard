@@ -33,6 +33,7 @@ public final class CandidateBarAndWaveView: UIView {
 
     // MARK: - State
     private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
+    private var themeApplied = false
     private var candidates: [ClickTypeCandidate] = []
     private var pinyin: String = ""
     private var drawerExpanded: Bool = false
@@ -105,6 +106,9 @@ public final class CandidateBarAndWaveView: UIView {
 
     // MARK: - Public API
     public func applyTheme(_ theme: ClickTypeTheme) {
+        // 主题未变时不重建候选按钮，避免打断正在进行的点按
+        if themeApplied && theme.id == self.theme.id && theme.isDark == self.theme.isDark { return }
+        themeApplied = true
         self.theme = theme
         pinyinLabel.textColor = theme.secondaryText
         noticeLabel.textColor = theme.keyText
