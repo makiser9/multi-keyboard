@@ -26,9 +26,10 @@ target_compile_options(purekey_engine PRIVATE -Wall -Wextra -O3)
 add_executable(test_engine tests/test_engine.cpp)
 target_link_libraries(test_engine PRIVATE purekey_engine)
 target_include_directories(test_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(test_engine PRIVATE -Wall -Wextra -O3)
+# 测试依赖 assert() 执行打开词库等带副作用的调用：Release 构建也必须保留断言
+target_compile_options(test_engine PRIVATE -Wall -Wextra -O3 -UNDEBUG)
 
 add_executable(bench_engine tests/bench_engine.cpp)
 target_link_libraries(bench_engine PRIVATE purekey_engine)
 target_include_directories(bench_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(bench_engine PRIVATE -Wall -Wextra -O3)
+target_compile_options(bench_engine PRIVATE -Wall -Wextra -O3 -UNDEBUG)

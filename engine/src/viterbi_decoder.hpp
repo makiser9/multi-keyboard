@@ -25,6 +25,13 @@ public:
     void set_learning_enabled(bool enabled);
     void set_context(std::string_view prev_word_utf8);
 
+    // 九键（T9）：raw_keys_ 中 '2'..'9' 为待定数字键，a..z 为已锁定字母，'\'' 为分词符
+    void set_t9(bool enabled);
+    bool t9_enabled() const noexcept { return t9_enabled_; }
+    size_t t9_option_count() const noexcept { return t9_options_.size(); }
+    const char* t9_option(size_t index) const noexcept;
+    bool select_t9_option(size_t index);
+
     void push_key(char key, float norm_x, float norm_y, float key_w, float key_h);
     bool backspace();
     void reset();
@@ -53,8 +60,25 @@ private:
         bool is_english = false;
     };
 
+    struct KeyOrigin {
+        char digit = 0;       // 九键原始数字（'2'..'9'）；全拼字母或分词符为 0
+        int16_t lock = -1;    // 所属锁定音节编号；-1 表示未锁定
+        bool auto_sep = false; // 锁定音节后自动插入的分词符
+    };
+
+    struct T9Option {
+        std::string text;
+        bool is_syllable = false;
+    };
+
     void redecode();
     void populate_next_word_predictions();
+    void rebuild_t9_options();
+    void unlock_t9(int16_t lock_id);
+    // 以声母/不完整音节开头的高频单字补全（如 w -> 我、为、问）
+    void collect_initial_completions(std::string_view prefix, size_t limit,
+                                     std::vector<const PKPosting*>& out) const;
+    bool is_single_char_syllable(std::string_view letters, float* best_logp) const;
 
     MMapDict dict_;
     SpellingAlgebra algebra_;
@@ -65,6 +89,11 @@ private:
 
     std::string raw_keys_;
     std::vector<TouchKeySample> touches_;
+    std::vector<KeyOrigin> origins_;
+
+    bool t9_enabled_ = false;
+    int16_t next_lock_id_ = 0;
+    std::vector<T9Option> t9_options_;
 
     std::string last_committed_word_;
     int32_t last_committed_wid_ = -1;

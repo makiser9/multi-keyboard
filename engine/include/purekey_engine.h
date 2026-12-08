@@ -43,6 +43,18 @@ void pk_engine_set_fuzzy(PKEngine* engine, bool enabled);
 void pk_engine_set_learning_enabled(PKEngine* engine, bool enabled);
 void pk_engine_set_context(PKEngine* engine, const char* prev_word_utf8);
 
+/* Nine-key (T9) mode: push '2'..'9' for letter keys and '\'' for the syllable separator (key 1).
+ * Switching modes discards the pending composition. */
+void pk_engine_set_t9(PKEngine* engine, bool enabled);
+
+/* Syllable choices for the first unresolved digit run (longest first, e.g. "96" -> wo, yo, w, x, y, z).
+ * The returned pointer stays valid until the next mutating call. */
+size_t pk_engine_t9_option_count(const PKEngine* engine);
+const char* pk_engine_t9_option(const PKEngine* engine, size_t index);
+
+/* Locks that syllable in place of its digits. Backspace on a locked syllable unlocks it first. */
+bool pk_engine_t9_select_option(PKEngine* engine, size_t index);
+
 /* Keystroke & Normalized Touch Input:
  * Pass norm_x < 0 or norm_y < 0 when typing from a physical keyboard without touch coordinates.
  * Pass norm_x, norm_y in [0.0, 1.0] across the 26-key alpha plane for 2D Gaussian touch decoding.

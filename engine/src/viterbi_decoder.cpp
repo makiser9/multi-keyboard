@@ -9,6 +9,60 @@ namespace purekey {
 
 namespace {
 
+// 普通话全部合法音节（不含声调），用于声母补全
+constexpr const char* kMandarinSyllables[] = {
+    "a", "ai", "an", "ang", "ao", "ba", "bai", "ban", "bang", "bao", "bei", "ben", "beng", "bi",
+    "bian", "biao", "bie", "bin", "bing", "bo", "bu", "ca", "cai", "can", "cang", "cao", "ce",
+    "cen", "ceng", "cha", "chai", "chan", "chang", "chao", "che", "chen", "cheng", "chi", "chong",
+    "chou", "chu", "chua", "chuai", "chuan", "chuang", "chui", "chun", "chuo", "ci", "cong", "cou",
+    "cu", "cuan", "cui", "cun", "cuo", "da", "dai", "dan", "dang", "dao", "de", "dei", "den",
+    "deng", "di", "dia", "dian", "diao", "die", "ding", "diu", "dong", "dou", "du", "duan", "dui",
+    "dun", "duo", "e", "ei", "en", "eng", "er", "fa", "fan", "fang", "fei", "fen", "feng", "fo",
+    "fou", "fu", "ga", "gai", "gan", "gang", "gao", "ge", "gei", "gen", "geng", "gong", "gou", "gu",
+    "gua", "guai", "guan", "guang", "gui", "gun", "guo", "ha", "hai", "han", "hang", "hao", "he",
+    "hei", "hen", "heng", "hong", "hou", "hu", "hua", "huai", "huan", "huang", "hui", "hun", "huo",
+    "ji", "jia", "jian", "jiang", "jiao", "jie", "jin", "jing", "jiong", "jiu", "ju", "juan", "jue",
+    "jun", "ka", "kai", "kan", "kang", "kao", "ke", "kei", "ken", "keng", "kong", "kou", "ku",
+    "kua", "kuai", "kuan", "kuang", "kui", "kun", "kuo", "la", "lai", "lan", "lang", "lao", "le",
+    "lei", "leng", "li", "lia", "lian", "liang", "liao", "lie", "lin", "ling", "liu", "lo", "long",
+    "lou", "lu", "luan", "lue", "lun", "luo", "lv", "ma", "mai", "man", "mang", "mao", "me", "mei",
+    "men", "meng", "mi", "mian", "miao", "mie", "min", "ming", "miu", "mo", "mou", "mu", "na",
+    "nai", "nan", "nang", "nao", "ne", "nei", "nen", "neng", "ni", "nian", "niang", "niao", "nie",
+    "nin", "ning", "niu", "nong", "nou", "nu", "nuan", "nue", "nuo", "nv", "o", "ou", "pa", "pai",
+    "pan", "pang", "pao", "pei", "pen", "peng", "pi", "pian", "piao", "pie", "pin", "ping", "po",
+    "pou", "pu", "qi", "qia", "qian", "qiang", "qiao", "qie", "qin", "qing", "qiong", "qiu", "qu",
+    "quan", "que", "qun", "ran", "rang", "rao", "re", "ren", "reng", "ri", "rong", "rou", "ru",
+    "rua", "ruan", "rui", "run", "ruo", "sa", "sai", "san", "sang", "sao", "se", "sen", "seng",
+    "sha", "shai", "shan", "shang", "shao", "she", "shei", "shen", "sheng", "shi", "shou", "shu",
+    "shua", "shuai", "shuan", "shuang", "shui", "shun", "shuo", "si", "song", "sou", "su", "suan",
+    "sui", "sun", "suo", "ta", "tai", "tan", "tang", "tao", "te", "teng", "ti", "tian", "tiao",
+    "tie", "ting", "tong", "tou", "tu", "tuan", "tui", "tun", "tuo", "wa", "wai", "wan", "wang",
+    "wei", "wen", "weng", "wo", "wu", "xi", "xia", "xian", "xiang", "xiao", "xie", "xin", "xing",
+    "xiong", "xiu", "xu", "xuan", "xue", "xun", "ya", "yan", "yang", "yao", "ye", "yi", "yin",
+    "ying", "yo", "yong", "you", "yu", "yuan", "yue", "yun", "za", "zai", "zan", "zang", "zao",
+    "ze", "zei", "zen", "zeng", "zha", "zhai", "zhan", "zhang", "zhao", "zhe", "zhei", "zhen",
+    "zheng", "zhi", "zhong", "zhou", "zhu", "zhua", "zhuai", "zhuan", "zhuang", "zhui", "zhun",
+    "zhuo", "zi", "zong", "zou", "zu", "zuan", "zui", "zun", "zuo",
+};
+
+// 九键数字到字母的映射；非数字键原样返回自身
+const char* t9_letters(char key) noexcept {
+    switch (key) {
+    case '2': return "abc";
+    case '3': return "def";
+    case '4': return "ghi";
+    case '5': return "jkl";
+    case '6': return "mno";
+    case '7': return "pqrs";
+    case '8': return "tuv";
+    case '9': return "wxyz";
+    default: break;
+    }
+    static thread_local char single[2] = {0, 0};
+    single[0] = key;
+    return single;
+}
+
 size_t utf8_codepoint_count(std::string_view s) noexcept {
     size_t count = 0;
     for (unsigned char c : s) {
@@ -67,20 +121,41 @@ void ViterbiDecoder::push_key(char key, float norm_x, float norm_y, float key_w,
     if (key >= 'A' && key <= 'Z') {
         key = static_cast<char>(key - 'A' + 'a');
     }
-    if (!((key >= 'a' && key <= 'z') || key == '\'')) {
+    const bool is_digit = (key >= '2' && key <= '9');
+    if (t9_enabled_) {
+        if (!(is_digit || key == '\'')) return;
+    } else if (!((key >= 'a' && key <= 'z') || key == '\'')) {
         return;
     }
+    // 分词符不能出现在开头，也不能连续出现
+    if (key == '\'' && (raw_keys_.empty() || raw_keys_.back() == '\'')) return;
+
     raw_keys_.push_back(key);
-    touches_.push_back(algebra_.evaluate_touch(key, norm_x, norm_y, key_w, key_h));
+    if (t9_enabled_) {
+        touches_.push_back(TouchKeySample{key, {}, 0});
+    } else {
+        touches_.push_back(algebra_.evaluate_touch(key, norm_x, norm_y, key_w, key_h));
+    }
+    KeyOrigin origin;
+    origin.digit = is_digit ? key : 0;
+    origins_.push_back(origin);
     redecode();
 }
 
 bool ViterbiDecoder::backspace() {
     if (raw_keys_.empty()) return false;
+    // 九键：末尾属于已锁定音节时，先撤销锁定（恢复为数字键），而不是删除
+    if (!origins_.empty() && origins_.back().lock >= 0) {
+        unlock_t9(origins_.back().lock);
+        redecode();
+        return true;
+    }
     raw_keys_.pop_back();
     if (!touches_.empty()) touches_.pop_back();
+    if (!origins_.empty()) origins_.pop_back();
     if (raw_keys_.empty()) {
         segmented_preview_.clear();
+        t9_options_.clear();
         populate_next_word_predictions();
     } else {
         redecode();
@@ -91,8 +166,154 @@ bool ViterbiDecoder::backspace() {
 void ViterbiDecoder::reset() {
     raw_keys_.clear();
     touches_.clear();
+    origins_.clear();
+    t9_options_.clear();
     segmented_preview_.clear();
     candidates_.clear();
+}
+
+void ViterbiDecoder::set_t9(bool enabled) {
+    if (t9_enabled_ == enabled) return;
+    t9_enabled_ = enabled;
+    // 两种布局的按键串互不兼容，切换时丢弃未上屏的输入
+    reset();
+}
+
+const char* ViterbiDecoder::t9_option(size_t index) const noexcept {
+    return index < t9_options_.size() ? t9_options_[index].text.c_str() : "";
+}
+
+bool ViterbiDecoder::select_t9_option(size_t index) {
+    if (!t9_enabled_ || index >= t9_options_.size()) return false;
+    const T9Option opt = t9_options_[index];
+
+    size_t p = 0;
+    while (p < raw_keys_.size() && !(raw_keys_[p] >= '2' && raw_keys_[p] <= '9')) ++p;
+    if (p + opt.text.size() > raw_keys_.size()) return false;
+
+    const int16_t lock_id = next_lock_id_++;
+    if (next_lock_id_ < 0) next_lock_id_ = 0;
+    for (size_t k = 0; k < opt.text.size(); ++k) {
+        raw_keys_[p + k] = opt.text[k];
+        origins_[p + k].lock = lock_id;
+    }
+    // 选中完整音节后在其后插入分词符，防止与后续数字粘连成更长的音节
+    const size_t after = p + opt.text.size();
+    if (opt.is_syllable && after < raw_keys_.size() && raw_keys_[after] != '\'') {
+        raw_keys_.insert(raw_keys_.begin() + static_cast<std::ptrdiff_t>(after), '\'');
+        touches_.insert(touches_.begin() + static_cast<std::ptrdiff_t>(after), TouchKeySample{'\'', {}, 0});
+        KeyOrigin sep;
+        sep.lock = lock_id;
+        sep.auto_sep = true;
+        origins_.insert(origins_.begin() + static_cast<std::ptrdiff_t>(after), sep);
+    }
+    redecode();
+    return true;
+}
+
+void ViterbiDecoder::unlock_t9(int16_t lock_id) {
+    for (size_t k = raw_keys_.size(); k-- > 0;) {
+        if (origins_[k].lock != lock_id) continue;
+        if (origins_[k].auto_sep) {
+            raw_keys_.erase(raw_keys_.begin() + static_cast<std::ptrdiff_t>(k));
+            touches_.erase(touches_.begin() + static_cast<std::ptrdiff_t>(k));
+            origins_.erase(origins_.begin() + static_cast<std::ptrdiff_t>(k));
+        } else {
+            if (origins_[k].digit != 0) raw_keys_[k] = origins_[k].digit;
+            origins_[k].lock = -1;
+        }
+    }
+}
+
+bool ViterbiDecoder::is_single_char_syllable(std::string_view letters, float* best_logp) const {
+    const PostingView pv = dict_.exact_lookup(letters);
+    bool found = false;
+    float best = -1e9f;
+    for (uint16_t k = 0; k < pv.count; ++k) {
+        const auto& post = pv.data[k];
+        if (post.entry_flags & (kEntryAbbr | kEntryEnglish)) continue;
+        if (dict_.word_entry(post.word_id).word_char_len != 1) continue;
+        found = true;
+        best = std::max(best, dict_.unigram_logp(post.q_weight));
+    }
+    if (best_logp) *best_logp = best;
+    return found;
+}
+
+void ViterbiDecoder::collect_initial_completions(std::string_view prefix, size_t limit,
+                                                 std::vector<const PKPosting*>& out) const {
+    out.clear();
+    for (const char* syl : kMandarinSyllables) {
+        const std::string_view sv(syl);
+        if (sv.size() <= prefix.size() || sv.compare(0, prefix.size(), prefix) != 0) continue;
+        const PostingView pv = dict_.exact_lookup(sv);
+        size_t taken = 0;
+        for (uint16_t k = 0; k < pv.count && taken < 3; ++k) {
+            const auto& post = pv.data[k];
+            if (post.entry_flags & (kEntryAbbr | kEntryEnglish)) continue;
+            if (dict_.word_entry(post.word_id).word_char_len != 1) continue;
+            out.push_back(&post);
+            ++taken;
+        }
+    }
+    std::sort(out.begin(), out.end(), [this](const PKPosting* a, const PKPosting* b) {
+        return dict_.unigram_logp(a->q_weight) > dict_.unigram_logp(b->q_weight);
+    });
+    std::unordered_set<uint32_t> seen;
+    size_t w = 0;
+    for (size_t r = 0; r < out.size() && w < limit; ++r) {
+        if (seen.insert(out[r]->word_id).second) out[w++] = out[r];
+    }
+    out.resize(w);
+}
+
+void ViterbiDecoder::rebuild_t9_options() {
+    t9_options_.clear();
+    if (!t9_enabled_ || !dict_.is_open()) return;
+
+    size_t p = 0;
+    while (p < raw_keys_.size() && !(raw_keys_[p] >= '2' && raw_keys_[p] <= '9')) ++p;
+    if (p >= raw_keys_.size()) return;
+    size_t q = p;
+    while (q < raw_keys_.size() && raw_keys_[q] >= '2' && raw_keys_[q] <= '9') ++q;
+    const size_t max_len = std::min<size_t>(q - p, 6);
+
+    struct Found {
+        std::string text;
+        float logp;
+    };
+    std::vector<Found> found;
+    std::vector<std::pair<int, std::string>> frontier{{0, std::string()}};
+    for (size_t k = 0; k < max_len && !frontier.empty(); ++k) {
+        std::vector<std::pair<int, std::string>> next;
+        for (const auto& [st, s] : frontier) {
+            for (const char* c = t9_letters(raw_keys_[p + k]); *c; ++c) {
+                const int ns = dict_.step_state(st, *c);
+                if (ns < 0) continue;
+                std::string ext = s + *c;
+                float lp = 0.0f;
+                if (is_single_char_syllable(ext, &lp)) found.push_back(Found{ext, lp});
+                next.emplace_back(ns, std::move(ext));
+            }
+        }
+        frontier = std::move(next);
+    }
+    // 先长后短，同长按常用度排序（如 96 -> wo, yo, w, x, y, z）
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
+        if (a.text.size() != b.text.size()) return a.text.size() > b.text.size();
+        return a.logp > b.logp;
+    });
+    std::unordered_set<std::string> seen;
+    for (const auto& f : found) {
+        if (seen.insert(f.text).second) t9_options_.push_back(T9Option{f.text, true});
+        if (t9_options_.size() >= 24) break;
+    }
+    for (const char* c = t9_letters(raw_keys_[p]); *c; ++c) {
+        std::string single(1, *c);
+        if (seen.insert(single).second) {
+            t9_options_.push_back(T9Option{single, is_single_char_syllable(single, nullptr)});
+        }
+    }
 }
 
 bool ViterbiDecoder::get_candidate(size_t index, PKCandidateOut& out) const noexcept {
@@ -131,6 +352,7 @@ size_t ViterbiDecoder::select_candidate(size_t index, char* committed_buf, size_
     }
 
     raw_keys_.erase(0, cut);
+    origins_.erase(origins_.begin(), origins_.begin() + static_cast<std::ptrdiff_t>(std::min(cut, origins_.size())));
     if (cut <= touches_.size()) {
         touches_.erase(touches_.begin(), touches_.begin() + static_cast<std::ptrdiff_t>(cut));
     } else {
@@ -141,6 +363,7 @@ size_t ViterbiDecoder::select_candidate(size_t index, char* committed_buf, size_
         redecode();
     } else {
         segmented_preview_.clear();
+        t9_options_.clear();
         populate_next_word_predictions();
     }
 
@@ -195,6 +418,7 @@ void ViterbiDecoder::populate_next_word_predictions() {
 void ViterbiDecoder::redecode() {
     candidates_.clear();
     segmented_preview_ = raw_keys_;
+    rebuild_t9_options();
     if (raw_keys_.empty() || !dict_.is_open()) return;
 
     const size_t n = raw_keys_.size();
@@ -216,7 +440,7 @@ void ViterbiDecoder::redecode() {
         for (uint16_t k = 0; k < pv.count && added < 6; ++k) {
             const auto& post = pv.data[k];
             if ((post.entry_flags & kEntryAbbr) && !allow_abbr) continue;
-            if ((post.entry_flags & kEntryEnglish) && !(i == 0 && j == n)) continue;
+            if ((post.entry_flags & kEntryEnglish) && (t9_enabled_ || !(i == 0 && j == n))) continue;
 
             const auto& went = dict_.word_entry(post.word_id);
             const std::string_view w_sv = dict_.word_str(post.word_id);
@@ -293,6 +517,72 @@ void ViterbiDecoder::redecode() {
                         for (int st : pstates) {
                             add_posting_edges(i, i + 1, init_pref, dict_.postings_at_state(st), -2.4f, false, false, init_pref);
                         }
+                    }
+                }
+            }
+            continue;
+        }
+
+        // 声母补全：输入以不完整音节结尾（w、zh、9 等）时，补出该前缀下最常用的单字
+        std::vector<const PKPosting*> completion_buf;
+        auto add_initial_completions = [&](size_t start, std::string_view letters) {
+            if (letters.empty() || letters.size() > 2) return;
+            if (is_single_char_syllable(letters, nullptr)) return;
+            collect_initial_completions(letters, 8, completion_buf);
+            for (size_t r = 0; r < completion_buf.size(); ++r) {
+                PostingView one{completion_buf[r], 1, 0};
+                add_posting_edges(start, n, letters, one, -1.2f - static_cast<float>(r) * 0.12f, false, false, letters);
+            }
+        };
+
+        if (t9_enabled_) {
+            // 九键 Trie 展开：数字键并行尝试其 3~4 个字母，已锁定字母与分词符按原样匹配
+            const size_t max_j = std::min<size_t>(n, i + 18);
+            std::vector<std::pair<int, std::string>> frontier{{0, std::string()}};
+            for (size_t j = i + 1; j <= max_j && !frontier.empty(); ++j) {
+                const char ch = raw_keys_[j - 1];
+                std::vector<std::pair<int, std::string>> next;
+                for (const auto& [st, s] : frontier) {
+                    for (const char* c = t9_letters(ch); *c; ++c) {
+                        const int ns = dict_.step_state(st, *c);
+                        if (ns >= 0) next.emplace_back(ns, s + *c);
+                    }
+                }
+                if (next.size() > 384) next.resize(384);
+                frontier = std::move(next);
+                if (ch == '\'') continue;
+
+                const bool is_full_input = (i == 0 && j == n);
+                for (const auto& [st, letters] : frontier) {
+                    const bool has_apo = (letters.find('\'') != std::string::npos);
+                    const PostingView pv = dict_.postings_at_state(st);
+                    if (pv.count > 0) {
+                        add_posting_edges(i, j, letters, pv, 0.0f, false, has_apo, {});
+                    }
+                    if (!has_apo) {
+                        if (const auto* cust = user_store_.lookup_custom(letters)) {
+                            for (size_t cidx = 0; cidx < cust->size() && cidx < 4; ++cidx) {
+                                DagEdge ce;
+                                ce.to = static_cast<uint16_t>(j);
+                                ce.word = (*cust)[cidx].word;
+                                ce.syll = letters;
+                                ce.raw_key = letters;
+                                ce.score = -1.1f + static_cast<float>(j - i) * 1.65f + 3.4f - static_cast<float>(cidx) * 0.2f;
+                                dag[i].push_back(std::move(ce));
+                            }
+                        }
+                    }
+                    // 简拼仅对整串生效（如 64 -> nh -> 你好），九键歧义更大，降权处理
+                    if (is_full_input && !has_apo && letters.size() >= 2 && (pv.key_flags & kEntryAbbr)) {
+                        for (uint16_t k = 0; k < pv.count; ++k) {
+                            if (pv.data[k].entry_flags & kEntryAbbr) {
+                                PostingView abbr_pv{&pv.data[k], 1, kEntryAbbr};
+                                add_posting_edges(i, j, letters, abbr_pv, -4.5f, true, false, letters);
+                            }
+                        }
+                    }
+                    if (j == n && !has_apo) {
+                        add_initial_completions(i, letters);
                     }
                 }
             }
@@ -382,6 +672,11 @@ void ViterbiDecoder::redecode() {
                     }
                     cand_key[pos] = orig;
                 }
+            }
+
+            // 全拼仅在整串为声母时补全（如 w、zh），避免干扰多音节整句解码
+            if (i == 0 && j == n && trie_alive && !has_apo && !has_non_abbr_phrase) {
+                add_initial_completions(i, raw_span);
             }
 
             // Top-25k abbreviation edges only on full-input span (`srf` -> `输入法`)
@@ -518,6 +813,31 @@ void ViterbiDecoder::redecode() {
             segmented_preview_ += n_best[0].sylls[s];
         }
 
+        // 九键：把整句首选在待定位置使用的音节提到拼音栏最前，选它即与首选候选一致
+        if (t9_enabled_ && !t9_options_.empty()) {
+            size_t p = 0;
+            size_t letter_idx = 0;
+            while (p < n && !(raw_keys_[p] >= '2' && raw_keys_[p] <= '9')) {
+                if (raw_keys_[p] != '\'') ++letter_idx;
+                ++p;
+            }
+            size_t acc = 0;
+            size_t tok_start = 0;
+            for (size_t c = 0; c <= segmented_preview_.size(); ++c) {
+                if (c < segmented_preview_.size() && segmented_preview_[c] != '\'') continue;
+                const std::string tok = segmented_preview_.substr(tok_start, c - tok_start);
+                if (acc == letter_idx && !tok.empty()) {
+                    auto it = std::find_if(t9_options_.begin(), t9_options_.end(),
+                                           [&](const T9Option& o) { return o.text == tok; });
+                    if (it != t9_options_.end()) std::rotate(t9_options_.begin(), it, it + 1);
+                    break;
+                }
+                acc += tok.size();
+                if (acc > letter_idx) break;
+                tok_start = c + 1;
+            }
+        }
+
         std::string best_full;
         for (const auto& w : n_best[0].words) best_full += w.word;
         const bool best_is_en = (n_best[0].words.size() == 1 && n_best[0].words[0].is_english);
@@ -551,7 +871,7 @@ void ViterbiDecoder::redecode() {
             lookup_full = sp_full;
         }
     }
-    const PostingView full_pv = dict_.exact_lookup(lookup_full);
+    const PostingView full_pv = t9_enabled_ ? PostingView{} : dict_.exact_lookup(lookup_full);
     for (uint16_t k = 0; k < full_pv.count; ++k) {
         const auto& post = full_pv.data[k];
         const std::string_view w_sv = dict_.word_str(post.word_id);
@@ -581,7 +901,7 @@ void ViterbiDecoder::redecode() {
     }
 
     // Prefix completion (Ouyang 2017)
-    if (!shuangpin_enabled_ && raw_keys_.find('\'') == std::string::npos && raw_keys_.size() >= 2) {
+    if (!shuangpin_enabled_ && !t9_enabled_ && raw_keys_.find('\'') == std::string::npos && raw_keys_.size() >= 2) {
         std::vector<int> pref_states;
         dict_.prefix_collect(raw_keys_, 6, pref_states);
         for (size_t idx = 0; idx < pref_states.size(); ++idx) {

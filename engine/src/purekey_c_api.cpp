@@ -46,6 +46,22 @@ void pk_engine_set_context(PKEngine* engine, const char* prev_word_utf8) {
     engine->decoder.set_context(prev_word_utf8 ? std::string_view(prev_word_utf8) : std::string_view{});
 }
 
+void pk_engine_set_t9(PKEngine* engine, bool enabled) {
+    if (engine) engine->decoder.set_t9(enabled);
+}
+
+size_t pk_engine_t9_option_count(const PKEngine* engine) {
+    return engine ? engine->decoder.t9_option_count() : 0;
+}
+
+const char* pk_engine_t9_option(const PKEngine* engine, size_t index) {
+    return engine ? engine->decoder.t9_option(index) : "";
+}
+
+bool pk_engine_t9_select_option(PKEngine* engine, size_t index) {
+    return engine ? engine->decoder.select_t9_option(index) : false;
+}
+
 void pk_engine_push_key(
     PKEngine* engine,
     char key,

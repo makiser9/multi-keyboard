@@ -159,6 +159,94 @@ int main(int argc, char** argv) {
     pk_engine_set_shuangpin(eng, false);
     pk_engine_reset(eng);
 
+    // 4b. Lone initials complete to frequent characters (`w` -> 我)
+    type_sequence(eng, "w");
+    auto c_w = collect_words(eng);
+    assert(!c_w.empty() && c_w[0] == "我");
+    pk_engine_reset(eng);
+    std::printf("  [PASS] Initial completion: w->%s\n", c_w[0].c_str());
+
+    // 4c. Nine-key (T9) decoding, syllable options, locking and partial commit
+    pk_engine_set_t9(eng, true);
+    auto t9_top = [&](const char* digits) {
+        pk_engine_reset(eng);
+        type_sequence(eng, digits);
+        auto words = collect_words(eng);
+        return words.empty() ? std::string() : words[0];
+    };
+    assert(t9_top("64426") == "你好");
+    assert(t9_top("5468426") == "今天");
+    assert(t9_top("94664486") == "中国");
+    assert(t9_top("546842692674264244743663") == "今天晚上吃什么");
+    assert(t9_top("96") == "我");
+
+    // Ignored keys: letters in T9 mode, a leading separator, doubled separators
+    pk_engine_reset(eng);
+    type_sequence(eng, "'a9''6");
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "9'6");
+
+    // Options for 96: longest first, then every letter of the first key
+    pk_engine_reset(eng);
+    type_sequence(eng, "96");
+    std::vector<std::string> opts;
+    for (size_t i = 0; i < pk_engine_t9_option_count(eng); ++i) opts.emplace_back(pk_engine_t9_option(eng, i));
+    assert(opts.size() >= 6 && opts[0] == "wo" && opts[1] == "yo");
+    assert(contains_word(opts, "w") && contains_word(opts, "z"));
+
+    // Lock "x" for 9426 -> only x-initial readings remain; backspace unlocks before deleting
+    pk_engine_reset(eng);
+    type_sequence(eng, "9426");
+    size_t x_idx = 0;
+    for (size_t i = 0; i < pk_engine_t9_option_count(eng); ++i) {
+        if (std::string(pk_engine_t9_option(eng, i)) == "xian") x_idx = i;
+    }
+    assert(std::string(pk_engine_t9_option(eng, x_idx)) == "xian");
+    assert(pk_engine_t9_select_option(eng, x_idx));
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "xian");
+    assert(pk_engine_t9_option_count(eng) == 0);
+    auto c_locked = collect_words(eng);
+    assert(!c_locked.empty() && contains_word(c_locked, "先") && !contains_word(c_locked, "小"));
+    assert(pk_engine_backspace(eng));
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "9426");
+
+    // Locking a syllable mid-input inserts a separator: 96|43 -> wo'43 -> 我和 ranks first
+    pk_engine_reset(eng);
+    type_sequence(eng, "9643");
+    assert(pk_engine_t9_select_option(eng, 0));
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "wo'43");
+    auto c_wohe = collect_words(eng);
+    assert(!c_wohe.empty() && c_wohe[0].rfind("我", 0) == 0);
+    assert(pk_engine_backspace(eng)); // pops '3' (not part of the lock)
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "wo'4");
+    assert(pk_engine_backspace(eng));
+    assert(pk_engine_backspace(eng)); // trailing auto separator belongs to the lock -> unlock
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "96");
+
+    // Partial commit keeps key origins aligned: pick 今天 from the long sentence
+    pk_engine_reset(eng);
+    type_sequence(eng, "546842692674264244743663");
+    size_t jt_idx = 99;
+    for (size_t i = 0; i < pk_engine_candidate_count(eng); ++i) {
+        PKCandidateOut c{};
+        pk_engine_get_candidate(eng, i, &c);
+        if (std::string(c.word) == "今天") { jt_idx = i; break; }
+    }
+    assert(jt_idx != 99);
+    char t9buf[128]{};
+    pk_engine_select_candidate(eng, jt_idx, t9buf, sizeof(t9buf));
+    assert(std::string(t9buf) == "今天");
+    assert(std::string(pk_engine_raw_pinyin(eng)) == "92674264244743663");
+    auto c_rest = collect_words(eng);
+    assert(!c_rest.empty() && c_rest[0] == "晚上吃什么");
+    assert(pk_engine_t9_select_option(eng, 0)); // lock "wan" on the remainder
+    assert(std::string(pk_engine_raw_pinyin(eng)).rfind("wan'", 0) == 0);
+    while (pk_engine_backspace(eng)) {}
+    assert(std::string(pk_engine_raw_pinyin(eng)).empty());
+
+    pk_engine_set_t9(eng, false);
+    pk_engine_reset(eng);
+    std::printf("  [PASS] Nine-key: 64426->你好, 5468426->今天, 94664486->中国, long sentence, options, lock/unlock, partial commit\n");
+
     // 5. Local WAL User Frequency Learning + TSV Import/Export
     const size_t imp_n = pk_engine_import_tsv(eng, "纯端侧推理\tchunduance\t1600\n");
     assert(imp_n == 1);
