@@ -88,32 +88,57 @@ workflows:
           set -euo pipefail
           mkdir -p logs
           BUNDLE_ID="app.clicktype.offline"
-          set +e
-          RAW_LATEST="$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" --platform IOS 2>logs/testflight-build-number.err)"
-          tf_status=$?
-          set -e
-          LATEST="$(printf '%s' "$RAW_LATEST" | python3 -c '
-          import sys
-          nums = [line.strip() for line in sys.stdin.read().splitlines() if line.strip().isdigit()]
-          print(nums[-1] if nums else "")
-          ')"
-          if [ "$tf_status" -eq 0 ] && printf '%s' "$LATEST" | grep -Eq '^[0-9]+$'; then
-            NEXT="$((LATEST + 1))"
-            echo "CFBundleVersion=${NEXT} (previous TestFlight build: ${LATEST})"
+          # App Store Connect already holds builds 1, 10 and 11 of 1.0.0: never go below 12.
+          FLOOR=12
+
+          # get-latest-testflight-build-number takes the app's numeric Apple ID. Given the
+          # bundle ID it finds no builds, so look the Apple ID up from the bundle ID first.
+          APP_ID=""
+          if app-store-connect apps list --bundle-id-identifier "$BUNDLE_ID" --strict-match-identifier --json \
+              > logs/asc-apps.json 2> logs/asc-apps.err; then
+            APP_ID="$(python3 -c '
+          import json, sys
+          try:
+              apps = json.load(open(sys.argv[2]))
+              for app in apps if isinstance(apps, list) else [apps]:
+                  if (app.get("attributes") or {}).get("bundleId") == sys.argv[1] and app.get("id"):
+                      print(app["id"])
+                      break
+          except Exception:
+              pass
+          ' "$BUNDLE_ID" logs/asc-apps.json || true)"
           else
-            echo "No prior TestFlight build number for ${BUNDLE_ID}; starting at 1."
-            if [ "$tf_status" -ne 0 ]; then
+            echo "Could not list App Store Connect apps:"
+            cat logs/asc-apps.err || true
+          fi
+
+          LATEST=""
+          if [ -n "$APP_ID" ]; then
+            echo "Apple ID of ${BUNDLE_ID}: ${APP_ID}"
+            if RAW_LATEST="$(app-store-connect get-latest-testflight-build-number "$APP_ID" --platform IOS 2> logs/testflight-build-number.err)"; then
+              LATEST="$(printf '%s\n' "$RAW_LATEST" | grep -E '^[0-9]+$' | tail -n 1 || true)"
+            else
+              echo "Could not read the latest TestFlight build number:"
               cat logs/testflight-build-number.err || true
             fi
-            NEXT=1
+          else
+            echo "No App Store Connect app found for ${BUNDLE_ID}."
           fi
-          # A rejected upload still burns its build number but is invisible to the lookup,
-          # so never go below Codemagic's own counter or a floor of 11.
+
+          # 10# keeps a leading zero from being read as octal.
+          NEXT="$FLOOR"
+          if [ -n "$LATEST" ] && [ "$((10#$LATEST + 1))" -gt "$NEXT" ]; then
+            NEXT="$((10#$LATEST + 1))"
+          fi
+          # If the lookup fails, fall back on Codemagic's build counter, which only goes up:
+          # past build 11 this workflow uploads counter + 1 each run, so counter + 1 is unused
+          # as long as no builds are uploaded from anywhere else.
           CM_NUM="${BUILD_NUMBER:-0}"
           printf '%s' "$CM_NUM" | grep -Eq '^[0-9]+$' || CM_NUM=0
-          for n in "$CM_NUM" 11; do
-            if [ "$n" -gt "$NEXT" ]; then NEXT="$n"; fi
-          done
+          if [ "$((10#$CM_NUM + 1))" -gt "$NEXT" ]; then
+            NEXT="$((10#$CM_NUM + 1))"
+          fi
+          echo "Latest TestFlight build: ${LATEST:-not found}; Codemagic build: ${CM_NUM}"
           echo "Using CFBundleVersion=${NEXT}"
           printf '%s\n' "$NEXT" > /tmp/clicktype-build-number
 
