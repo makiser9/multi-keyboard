@@ -14,11 +14,11 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
     case paper
     /// 铝：铝灰底、细内描边键位、陶橙强调色
     case aluminum
-    /// 浅粉：压暗的灰粉
+    /// 浅粉：柔和的豆沙粉
     case blush
-    /// 浅黄：压暗的灰黄
+    /// 浅黄：柔和的麦黄
     case butter
-    /// 浅绿：压暗的灰绿
+    /// 浅绿：柔和的豆绿
     case mint
 
     public var id: String { rawValue }
@@ -45,9 +45,9 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
         case .carbon: return "深炭灰，无边框键位，哑琥珀强调"
         case .paper: return "暖白，细线分隔，灰青强调"
         case .aluminum: return "铝灰，细描边键位，陶橙强调"
-        case .blush: return "灰粉，低饱和、不刺眼"
-        case .butter: return "灰黄，低饱和、不刺眼"
-        case .mint: return "灰绿，低饱和、不刺眼"
+        case .blush: return "豆沙粉，柔和不刺眼"
+        case .butter: return "麦黄，柔和不刺眼"
+        case .mint: return "豆绿，柔和不刺眼"
         }
     }
 
@@ -274,46 +274,46 @@ public struct ClickTypeTheme {
             // 浅色系主题：深色模式下也用同一套浅色
             return ClickTypeTheme(
                 id: id, isDark: false,
-                backgroundTop: rgb(0xDCCFCB), backgroundBottom: rgb(0xDCCFCB),
-                keyFill: rgb(0xEBE2DF), keyPressedFill: rgb(0xCDBFBA), keyText: rgb(0x3A302E),
-                functionKeyFill: rgb(0xCFC1BC), functionKeyPressedFill: rgb(0xEBE2DF), functionKeyText: rgb(0x3A302E),
-                accentFill: rgb(0xB99A92), accentText: rgb(0x3A302E),
-                secondaryText: rgb(0x3A302E, 0.55), separator: rgb(0x3A302E, 0.10),
+                backgroundTop: rgb(0xEAD3D1), backgroundBottom: rgb(0xEAD3D1),
+                keyFill: rgb(0xF6E9E7), keyPressedFill: rgb(0xD7B9B7), keyText: rgb(0x3E2C2E),
+                functionKeyFill: rgb(0xDFC2C0), functionKeyPressedFill: rgb(0xF6E9E7), functionKeyText: rgb(0x3E2C2E),
+                accentFill: rgb(0xD39C9C), accentText: rgb(0x3E2C2E),
+                secondaryText: rgb(0x3E2C2E, 0.55), separator: rgb(0x3E2C2E, 0.10),
                 keyStroke: .clear, keyStrokeWidth: 0,
                 keyShadow: .clear, keyShadowBlur: 0,
                 keyCornerRadius: 8,
-                calloutFill: rgb(0xEBE2DF),
-                candidateHighlightFill: rgb(0xEBE2DF)
+                calloutFill: rgb(0xF6E9E7),
+                candidateHighlightFill: rgb(0xF6E9E7)
             )
         case (.butter, _):
             // 浅色系主题：深色模式下也用同一套浅色
             return ClickTypeTheme(
                 id: id, isDark: false,
-                backgroundTop: rgb(0xDDD6BE), backgroundBottom: rgb(0xDDD6BE),
-                keyFill: rgb(0xECE7D6), keyPressedFill: rgb(0xCFC7AC), keyText: rgb(0x3A3526),
-                functionKeyFill: rgb(0xD0C8AD), functionKeyPressedFill: rgb(0xECE7D6), functionKeyText: rgb(0x3A3526),
-                accentFill: rgb(0xBBA970), accentText: rgb(0x3A3526),
-                secondaryText: rgb(0x3A3526, 0.55), separator: rgb(0x3A3526, 0.10),
+                backgroundTop: rgb(0xEDE2B8), backgroundBottom: rgb(0xEDE2B8),
+                keyFill: rgb(0xF7F0D6), keyPressedFill: rgb(0xD8C98F), keyText: rgb(0x3F3718),
+                functionKeyFill: rgb(0xE2D49E), functionKeyPressedFill: rgb(0xF7F0D6), functionKeyText: rgb(0x3F3718),
+                accentFill: rgb(0xD4B95A), accentText: rgb(0x3F3718),
+                secondaryText: rgb(0x3F3718, 0.55), separator: rgb(0x3F3718, 0.10),
                 keyStroke: .clear, keyStrokeWidth: 0,
                 keyShadow: .clear, keyShadowBlur: 0,
                 keyCornerRadius: 8,
-                calloutFill: rgb(0xECE7D6),
-                candidateHighlightFill: rgb(0xECE7D6)
+                calloutFill: rgb(0xF7F0D6),
+                candidateHighlightFill: rgb(0xF7F0D6)
             )
         case (.mint, _):
             // 浅色系主题：深色模式下也用同一套浅色
             return ClickTypeTheme(
                 id: id, isDark: false,
-                backgroundTop: rgb(0xCBD5CB), backgroundBottom: rgb(0xCBD5CB),
-                keyFill: rgb(0xDEE5DD), keyPressedFill: rgb(0xBAC6BA), keyText: rgb(0x2B352D),
-                functionKeyFill: rgb(0xBCC8BC), functionKeyPressedFill: rgb(0xDEE5DD), functionKeyText: rgb(0x2B352D),
-                accentFill: rgb(0x8FA892), accentText: rgb(0x2B352D),
-                secondaryText: rgb(0x2B352D, 0.55), separator: rgb(0x2B352D, 0.10),
+                backgroundTop: rgb(0xCFE2D0), backgroundBottom: rgb(0xCFE2D0),
+                keyFill: rgb(0xE4F0E4), keyPressedFill: rgb(0xAECAB2), keyText: rgb(0x24382A),
+                functionKeyFill: rgb(0xBAD3BD), functionKeyPressedFill: rgb(0xE4F0E4), functionKeyText: rgb(0x24382A),
+                accentFill: rgb(0x7FB48C), accentText: rgb(0x24382A),
+                secondaryText: rgb(0x24382A, 0.55), separator: rgb(0x24382A, 0.10),
                 keyStroke: .clear, keyStrokeWidth: 0,
                 keyShadow: .clear, keyShadowBlur: 0,
                 keyCornerRadius: 8,
-                calloutFill: rgb(0xDEE5DD),
-                candidateHighlightFill: rgb(0xDEE5DD)
+                calloutFill: rgb(0xE4F0E4),
+                candidateHighlightFill: rgb(0xE4F0E4)
             )
         }
     }
