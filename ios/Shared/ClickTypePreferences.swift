@@ -7,7 +7,8 @@ public final class ClickTypePreferences {
     public static let appGroupIdentifier = "group.app.clicktype.offline"
 
     private enum Keys {
-        static let themeMode = "clicktype.pref.themeMode"           // "system" | "light" | "dark"
+        static let themeMode = "clicktype.pref.themeMode"           // 外观："system" | "light" | "dark"
+        static let themeID = "clicktype.pref.themeID"               // 主题：ClickTypeThemeID.rawValue
         static let hapticEnabled = "clicktype.pref.hapticEnabled"
         static let localLearnEnabled = "clicktype.pref.localLearnEnabled"
         static let shuangpinEnabled = "clicktype.pref.shuangpinEnabled"
@@ -16,14 +17,15 @@ public final class ClickTypePreferences {
         static let techDomainPackEnabled = "clicktype.pref.techDomainPackEnabled"
     }
 
-    /// 当未开启「允许完全访问」时自动回退至扩展私有 UserDefaults.standard，绝不阻塞或报错
+    /// App Group 共享偏好。未开启「允许完全访问」时键盘扩展读不到主应用写入的值，也可能写不进去
+    private let groupDefaults: UserDefaults? = UserDefaults(suiteName: ClickTypePreferences.appGroupIdentifier)
+
     private var defaults: UserDefaults {
-        UserDefaults(suiteName: Self.appGroupIdentifier) ?? .standard
+        groupDefaults ?? .standard
     }
 
     private init() {
         defaults.register(defaults: [
-            Keys.themeMode: "system",
             Keys.hapticEnabled: true,
             Keys.localLearnEnabled: true,
             Keys.shuangpinEnabled: false,
@@ -33,9 +35,37 @@ public final class ClickTypePreferences {
         ])
     }
 
+    /// 外观与主题两项采用「共享容器 + 进程私有」双写：
+    /// 这样即使未开启完全访问，在键盘内切换的主题也能在扩展私有沙盒里保存下来
+    private func dualString(forKey key: String) -> String? {
+        groupDefaults?.string(forKey: key) ?? UserDefaults.standard.string(forKey: key)
+    }
+
+    private func setDualString(_ value: String, forKey key: String) {
+        groupDefaults?.set(value, forKey: key)
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    /// 外观模式："system"（跟随系统）| "light" | "dark"
     public var themeMode: String {
-        get { defaults.string(forKey: Keys.themeMode) ?? "system" }
-        set { defaults.set(newValue, forKey: Keys.themeMode) }
+        get { dualString(forKey: Keys.themeMode) ?? "system" }
+        set { setDualString(newValue, forKey: Keys.themeMode) }
+    }
+
+    public var themeID: ClickTypeThemeID {
+        get { dualString(forKey: Keys.themeID).flatMap(ClickTypeThemeID.init(rawValue:)) ?? .classic }
+        set { setDualString(newValue.rawValue, forKey: Keys.themeID) }
+    }
+
+    /// 结合外观偏好与系统明暗，解析出当前应使用的主题参数
+    public func resolvedTheme(systemIsDark: Bool) -> ClickTypeTheme {
+        let dark: Bool
+        switch themeMode {
+        case "dark": dark = true
+        case "light": dark = false
+        default: dark = systemIsDark
+        }
+        return ClickTypeTheme.resolve(id: themeID, dark: dark)
     }
 
     public var hapticEnabled: Bool {
@@ -85,49 +115,5 @@ public final class ClickTypePreferences {
         let docDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return docDir.appendingPathComponent("clicktype_user.wal")
-    }
-}
-
-/// ClickType — Zinc 极简配色系统（100% 复刻 HTML 原型 #F4F4F5 素白 / #09090B 墨黑）
-public enum ClickTypePalette {
-    public static func appBackground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0x09/255, green: 0x09/255, blue: 0x0B/255, alpha: 1)
-             : UIColor(red: 0xF4/255, green: 0xF4/255, blue: 0xF5/255, alpha: 1)
-    }
-    public static func keyboardBackground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0x16/255, green: 0x16/255, blue: 0x18/255, alpha: 1)
-             : UIColor(red: 0xEC/255, green: 0xEC/255, blue: 0xEF/255, alpha: 1)
-    }
-    public static func letterKeyBackground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0x3A/255, green: 0x3A/255, blue: 0x3E/255, alpha: 1)
-             : .white
-    }
-    public static func funcKeyBackground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0x2A/255, green: 0x2A/255, blue: 0x2E/255, alpha: 1)
-             : UIColor(red: 0xD8/255, green: 0xD8/255, blue: 0xDE/255, alpha: 1)
-    }
-    public static func returnKeyBackground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0xF4/255, green: 0xF4/255, blue: 0xF5/255, alpha: 1)
-             : UIColor(red: 0x18/255, green: 0x18/255, blue: 0x1B/255, alpha: 1)
-    }
-    public static func returnKeyForeground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0x18/255, green: 0x18/255, blue: 0x1B/255, alpha: 1)
-             : .white
-    }
-    public static func keyForeground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0xF4/255, green: 0xF4/255, blue: 0xF5/255, alpha: 1)
-             : UIColor(red: 0x18/255, green: 0x18/255, blue: 0x1B/255, alpha: 1)
-    }
-    public static func mutedForeground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0xA1/255, green: 0xA1/255, blue: 0xAA/255, alpha: 1)
-             : UIColor(red: 0x71/255, green: 0x71/255, blue: 0x7A/255, alpha: 1)
-    }
-    public static func popupBackground(dark: Bool) -> UIColor {
-        dark ? UIColor(red: 0x48/255, green: 0x48/255, blue: 0x4D/255, alpha: 1)
-             : .white
-    }
-    public static func divider(dark: Bool) -> UIColor {
-        dark ? UIColor(white: 1.0, alpha: 0.08)
-             : UIColor(white: 0.0, alpha: 0.08)
     }
 }

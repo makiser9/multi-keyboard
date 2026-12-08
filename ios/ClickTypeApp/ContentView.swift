@@ -2,121 +2,84 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var engine: ClickTypeEngineBridge
-    @State private var selectedTab: Int = 0 // 0: 打字体验, 1: 隐私面板
-    @State private var isDarkTheme: Bool = false
+    @State private var selectedTab: Int = 0 // 0: 打字体验, 1: 主题, 2: 隐私面板
+    /// 外观模式："system" | "light" | "dark"，与键盘扩展共享
+    @State private var appearance: String = ClickTypePreferences.shared.themeMode
     @State private var toastMessage: String?
+
+    private var preferredScheme: ColorScheme? {
+        switch appearance {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
-            (isDarkTheme ? Color(red: 0x09/255, green: 0x09/255, blue: 0x0B/255)
-                         : Color(red: 0xF4/255, green: 0xF4/255, blue: 0xF5/255))
+            Color(UIColor.systemGroupedBackground)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // 顶栏品牌与「素白 / 墨黑」主题切换（严格复刻 HTML 原型）
-                HStack {
-                    HStack(spacing: 8) {
-                        Text("CT")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(width: 24, height: 24)
-                            .background(isDarkTheme ? Color(white: 0.12) : .white)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color.gray.opacity(0.35), lineWidth: 1)
-                            )
-                            .cornerRadius(6)
+                // 顶栏品牌
+                HStack(spacing: 10) {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color(UIColor.systemBackground))
+                        .frame(width: 32, height: 32)
+                        .background(Color.primary)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("ClickType")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("v1.0 · PURE OFFLINE ENGINE")
-                                .font(.system(size: 10, weight: .regular, design: .monospaced))
-                                .foregroundColor(.secondary)
-                        }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("ClickType")
+                            .font(.headline)
+                        Text("纯离线中文输入法")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
 
                     Spacer()
-
-                    HStack(spacing: 2) {
-                        Button("素白") {
-                            isDarkTheme = false
-                            ClickTypePreferences.shared.themeMode = "light"
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(!isDarkTheme ? Color.primary : Color.clear)
-                        .foregroundColor(!isDarkTheme ? Color(UIColor.systemBackground) : .secondary)
-                        .cornerRadius(6)
-
-                        Button("墨黑") {
-                            isDarkTheme = true
-                            ClickTypePreferences.shared.themeMode = "dark"
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(isDarkTheme ? Color.primary : Color.clear)
-                        .foregroundColor(isDarkTheme ? Color(UIColor.systemBackground) : .secondary)
-                        .cornerRadius(6)
-                    }
-                    .padding(2)
-                    .background(Color.secondary.opacity(0.12))
-                    .cornerRadius(8)
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
 
-                // 分段控制器：「打字体验」 / 「隐私面板」
-                HStack(spacing: 4) {
-                    tabButton(title: "打字体验", index: 0)
-                    tabButton(title: "隐私面板", index: 1)
+                Picker("页面", selection: $selectedTab) {
+                    Text("打字体验").tag(0)
+                    Text("主题").tag(1)
+                    Text("隐私面板").tag(2)
                 }
-                .padding(4)
-                .background(Color.secondary.opacity(0.12))
-                .cornerRadius(12)
+                .pickerStyle(.segmented)
                 .padding(.horizontal, 18)
                 .padding(.bottom, 10)
 
                 Divider()
 
-                if selectedTab == 0 {
+                switch selectedTab {
+                case 0:
                     TypingSandboxView(engine: engine, showToast: triggerToast)
-                } else {
+                case 1:
+                    ThemeGalleryView(appearance: $appearance, showToast: triggerToast)
+                default:
                     PrivacyDashboardView(engine: engine, showToast: triggerToast)
                 }
             }
 
             if let msg = toastMessage {
                 Text(msg)
-                    .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(Color.primary)
-                    .foregroundColor(Color(UIColor.systemBackground))
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(.regularMaterial)
                     .clipShape(Capsule())
-                    .shadow(radius: 6)
+                    .shadow(color: Color.black.opacity(0.12), radius: 10, y: 4)
                     .padding(.top, 56)
                     .transition(.opacity)
             }
         }
-        .preferredColorScheme(isDarkTheme ? .dark : .light)
-    }
-
-    private func tabButton(title: String, index: Int) -> some View {
-        let active = (selectedTab == index)
-        return Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                selectedTab = index
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .background(active ? (isDarkTheme ? Color(white: 0.18) : .white) : Color.clear)
-                .foregroundColor(active ? .primary : .secondary)
-                .cornerRadius(8)
+        .preferredColorScheme(preferredScheme)
+        .onChange(of: appearance) { newValue in
+            ClickTypePreferences.shared.themeMode = newValue
         }
     }
 

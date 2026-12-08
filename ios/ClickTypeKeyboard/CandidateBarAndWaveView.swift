@@ -1,40 +1,49 @@
 import UIKit
 
-/// 极简候选栏 + 离线语音声波律动指示器 + 多列候选展开抽屉（100% 遵循素白/墨黑 Zinc 规范）
+/// 候选栏 + 离线语音声波指示 + 轻提示。
+///
+/// 所有可见性由单一的 `render()` 根据当前状态统一推导，避免各入口分别显隐控件造成的残留状态。
+/// 优先级：听写中 > 候选词 > 轻提示 > 空闲（主题按钮 + 麦克风）。
 @MainActor
 public final class CandidateBarAndWaveView: UIView {
 
-    public enum CandidateFilter {
-        case all, singleChar, phrase
-    }
-
     public var onSelectCandidate: ((Int) -> Void)?
     public var onTapVoiceButton: (() -> Void)?
-    public var onToggleDrawer: ((Bool) -> Void)?
+    public var onToggleDrawer: (() -> Void)?
+    public var onTapThemeButton: (() -> Void)?
+
+    /// 语音模块在偏好中关闭时隐藏麦克风入口
+    public var showsVoiceButton: Bool = true { didSet { if oldValue != showsVoiceButton { render() } } }
 
     private let scrollView = UIScrollView()
-    private let stackView = UIStackView()
-    private let idleHintLabel = UILabel()
-    private let pinyinBadge = UILabel()
+    private var candidateButtons: [UIButton] = []
+    private let pinyinLabel = UILabel()
+    private let themeButton = UIButton(type: .system)
     private let voiceButton = UIButton(type: .system)
     private let expandButton = UIButton(type: .system)
-    private let bottomBorder = CALayer()
+    private let expandSeparator = UIView()
+    private let noticeLabel = UILabel()
 
     // 离线语音声波状态条
-    private let voiceWaveContainer = UIView()
+    private let voiceContainer = UIView()
     private var waveBars: [UIView] = []
+    private var waveLevels: [CGFloat] = [0.3, 0.3, 0.3, 0.3, 0.3]
     private let voiceStatusLabel = UILabel()
     private let stopVoiceButton = UIButton(type: .system)
 
-    // 页内轻量引导条（未开启完全访问或离线包未下载时优雅展示，不阻塞打字）
-    private let inlineNoticeLabel = UILabel()
-
-    private(set) var isDrawerExpanded: Bool = false
-    private var isDark: Bool = false
+    // MARK: - State
+    private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
+    private var candidates: [ClickTypeCandidate] = []
+    private var pinyin: String = ""
+    private var drawerExpanded: Bool = false
+    private var isListening: Bool = false
+    private var noticeText: String?
+    private var noticeToken: Int = 0
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
         setupSubviews()
+        render()
     }
 
     public required init?(coder: NSCoder) {
@@ -42,198 +51,224 @@ public final class CandidateBarAndWaveView: UIView {
     }
 
     private func setupSubviews() {
+        backgroundColor = .clear
+
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = true
         addSubview(scrollView)
 
-        stackView.axis = .horizontal
-        stackView.spacing = 4
-        stackView.alignment = .center
-        scrollView.addSubview(stackView)
+        pinyinLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        pinyinLabel.lineBreakMode = .byTruncatingHead
+        addSubview(pinyinLabel)
 
-        idleHintLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        idleHintLabel.text = "本地词库就绪 · 0ms 延迟"
-        addSubview(idleHintLabel)
+        let iconConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
 
-        pinyinBadge.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        pinyinBadge.layer.cornerRadius = 5
-        pinyinBadge.layer.masksToBounds = true
-        pinyinBadge.textAlignment = .center
-        pinyinBadge.isHidden = true
-        addSubview(pinyinBadge)
+        themeButton.setImage(UIImage(systemName: "paintpalette", withConfiguration: iconConfig), for: .normal)
+        themeButton.accessibilityLabel = "切换主题"
+        themeButton.addTarget(self, action: #selector(handleThemeTap), for: .touchUpInside)
+        addSubview(themeButton)
 
-        voiceButton.setImage(UIImage(systemName: "mic"), for: .normal)
+        voiceButton.setImage(UIImage(systemName: "mic", withConfiguration: iconConfig), for: .normal)
+        voiceButton.accessibilityLabel = "离线语音输入"
         voiceButton.addTarget(self, action: #selector(handleVoiceTap), for: .touchUpInside)
         addSubview(voiceButton)
 
-        expandButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
-        expandButton.isHidden = true
+        expandButton.accessibilityLabel = "展开更多候选"
         expandButton.addTarget(self, action: #selector(handleExpandTap), for: .touchUpInside)
         addSubview(expandButton)
+        addSubview(expandSeparator)
 
-        // 极简离线声波容器
-        voiceWaveContainer.isHidden = true
-        addSubview(voiceWaveContainer)
+        noticeLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        noticeLabel.numberOfLines = 2
+        noticeLabel.adjustsFontSizeToFitWidth = true
+        noticeLabel.minimumScaleFactor = 0.8
+        noticeLabel.lineBreakMode = .byTruncatingTail
+        addSubview(noticeLabel)
+
+        addSubview(voiceContainer)
         for _ in 0..<5 {
             let bar = UIView()
             bar.layer.cornerRadius = 1.5
-            voiceWaveContainer.addSubview(bar)
+            voiceContainer.addSubview(bar)
             waveBars.append(bar)
         }
-        voiceStatusLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        voiceStatusLabel.text = "端侧离线听写中 · 自动标点"
-        voiceWaveContainer.addSubview(voiceStatusLabel)
+        voiceStatusLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        voiceContainer.addSubview(voiceStatusLabel)
 
         stopVoiceButton.setTitle("完成", for: .normal)
-        stopVoiceButton.titleLabel?.font = .systemFont(ofSize: 11, weight: .semibold)
-        stopVoiceButton.layer.cornerRadius = 6
+        stopVoiceButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        stopVoiceButton.layer.cornerRadius = 14
+        stopVoiceButton.layer.cornerCurve = .continuous
         stopVoiceButton.addTarget(self, action: #selector(handleVoiceTap), for: .touchUpInside)
-        voiceWaveContainer.addSubview(stopVoiceButton)
+        voiceContainer.addSubview(stopVoiceButton)
+    }
 
-        inlineNoticeLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        inlineNoticeLabel.numberOfLines = 1
-        inlineNoticeLabel.lineBreakMode = .byTruncatingTail
-        inlineNoticeLabel.isHidden = true
-        addSubview(inlineNoticeLabel)
+    // MARK: - Public API
+    public func applyTheme(_ theme: ClickTypeTheme) {
+        self.theme = theme
+        pinyinLabel.textColor = theme.secondaryText
+        noticeLabel.textColor = theme.keyText
+        themeButton.tintColor = theme.secondaryText
+        voiceButton.tintColor = theme.secondaryText
+        expandButton.tintColor = theme.secondaryText
+        expandSeparator.backgroundColor = theme.separator
 
-        layer.addSublayer(bottomBorder)
+        voiceStatusLabel.textColor = theme.keyText
+        for bar in waveBars {
+            bar.backgroundColor = theme.accentFill
+        }
+        stopVoiceButton.backgroundColor = theme.accentFill
+        stopVoiceButton.setTitleColor(theme.accentText, for: .normal)
+
+        rebuildCandidateButtons()
+        setNeedsLayout()
+    }
+
+    public func setCandidates(_ candidates: [ClickTypeCandidate], pinyin: String, drawerExpanded: Bool) {
+        let wordsChanged = candidates != self.candidates
+        self.candidates = candidates
+        self.pinyin = pinyin
+        self.drawerExpanded = drawerExpanded
+        if wordsChanged {
+            rebuildCandidateButtons()
+            // 候选更新后回到最左侧，避免停留在上一组候选的滚动位置
+            scrollView.setContentOffset(.zero, animated: false)
+        }
+        render()
+    }
+
+    public func setDictationState(_ state: OfflineWebAudioDictationController.State) {
+        switch state {
+        case .idle, .unavailable:
+            isListening = false
+        case .starting:
+            isListening = true
+            voiceStatusLabel.text = "正在启动离线听写…"
+            waveLevels = [0.3, 0.3, 0.3, 0.3, 0.3]
+        case .listening(let rms):
+            isListening = true
+            voiceStatusLabel.text = "正在聆听 · 本机离线识别"
+            let level = CGFloat(min(1.0, max(0.08, rms * 8.0)))
+            let shape: [CGFloat] = [0.55, 0.85, 1.0, 0.75, 0.5]
+            waveLevels = shape.map { max(0.2, $0 * level) }
+        }
+        render()
+    }
+
+    /// 在候选栏内展示一条轻提示，到时自动消失；期间用户开始输入则候选词优先显示
+    public func showNotice(_ text: String, duration: TimeInterval = 4.0) {
+        noticeText = text
+        noticeToken += 1
+        let token = noticeToken
+        render()
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self, self.noticeToken == token else { return }
+            self.noticeText = nil
+            self.render()
+        }
+    }
+
+    // MARK: - Rendering
+    private func render() {
+        let hasCandidates = !candidates.isEmpty
+        let showCandidates = !isListening && hasCandidates
+        let showNotice = !isListening && !hasCandidates && noticeText != nil
+        let idle = !isListening && !hasCandidates && !showNotice
+
+        voiceContainer.isHidden = !isListening
+        scrollView.isHidden = !showCandidates
+        pinyinLabel.isHidden = !showCandidates || pinyin.isEmpty
+        pinyinLabel.text = pinyin
+        expandButton.isHidden = !showCandidates
+        expandSeparator.isHidden = !showCandidates
+        noticeLabel.isHidden = !showNotice
+        noticeLabel.text = noticeText
+        themeButton.isHidden = !idle
+        voiceButton.isHidden = !(idle || showNotice) || !showsVoiceButton
+
+        let chevron = drawerExpanded ? "chevron.up" : "chevron.down"
+        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        expandButton.setImage(UIImage(systemName: chevron, withConfiguration: config), for: .normal)
+
+        setNeedsLayout()
+    }
+
+    private func rebuildCandidateButtons() {
+        candidateButtons.forEach { $0.removeFromSuperview() }
+        candidateButtons.removeAll(keepingCapacity: true)
+
+        for (idx, cand) in candidates.prefix(16).enumerated() {
+            let isPrimary = (idx == 0 && !cand.isPrediction)
+            var config = UIButton.Configuration.plain()
+            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 11, bottom: 4, trailing: 11)
+            var title = AttributedString(cand.word)
+            title.font = UIFont.systemFont(ofSize: 18, weight: .regular)
+            title.foregroundColor = cand.isPrediction ? theme.secondaryText : theme.keyText
+            config.attributedTitle = title
+            config.titleLineBreakMode = .byClipping
+            if isPrimary {
+                config.background.backgroundColor = theme.candidateHighlightFill
+                config.background.cornerRadius = 8
+                if theme.keyStrokeWidth > 0 {
+                    config.background.strokeColor = theme.keyStroke
+                    config.background.strokeWidth = theme.keyStrokeWidth
+                }
+            }
+            let btn = UIButton(configuration: config)
+            btn.tag = cand.id
+            btn.addTarget(self, action: #selector(handleCandBtn(_:)), for: .touchUpInside)
+            scrollView.addSubview(btn)
+            candidateButtons.append(btn)
+        }
+        setNeedsLayout()
     }
 
     public override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width
         let h = bounds.height
-        bottomBorder.frame = CGRect(x: 6, y: h - 0.5, width: max(0, w - 12), height: 0.5)
+        let side: CGFloat = 44
 
-        let rightBtnFrame = CGRect(x: w - 34, y: (h - 28) / 2, width: 28, height: 28)
-        voiceButton.frame = rightBtnFrame
-        expandButton.frame = rightBtnFrame
+        themeButton.frame = CGRect(x: 2, y: 0, width: side, height: h)
+        let rightFrame = CGRect(x: w - side - 2, y: 0, width: side, height: h)
+        voiceButton.frame = rightFrame
+        expandButton.frame = rightFrame
+        expandSeparator.frame = CGRect(x: rightFrame.minX, y: h * 0.28, width: 0.5, height: h * 0.44)
 
-        let badgeW = pinyinBadge.isHidden ? 0 : min(120, pinyinBadge.intrinsicContentSize.width + 14)
-        if badgeW > 0 {
-            pinyinBadge.frame = CGRect(x: rightBtnFrame.minX - badgeW - 4, y: (h - 22) / 2, width: badgeW, height: 22)
+        // 候选区：有拼音串时上方留出一行小字，候选词整体下移
+        let hasPinyin = !pinyinLabel.isHidden
+        let rowTop: CGFloat = hasPinyin ? 14 : 5
+        let rowH = max(20, h - rowTop - (hasPinyin ? 3 : 5))
+        scrollView.frame = CGRect(x: 0, y: 0, width: max(0, rightFrame.minX), height: h)
+        pinyinLabel.frame = CGRect(x: 14, y: 2, width: max(0, rightFrame.minX - 20), height: 13)
+
+        var x: CGFloat = 6
+        for btn in candidateButtons {
+            let fit = btn.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: rowH))
+            let bw = max(38, ceil(fit.width))
+            btn.frame = CGRect(x: x, y: rowTop, width: bw, height: rowH)
+            x += bw + 2
         }
+        scrollView.contentSize = CGSize(width: x + 6, height: h)
 
-        let scrollMaxX = (badgeW > 0 ? pinyinBadge.frame.minX : rightBtnFrame.minX) - 6
-        scrollView.frame = CGRect(x: 6, y: 0, width: max(0, scrollMaxX - 6), height: h)
-        idleHintLabel.frame = CGRect(x: 10, y: 0, width: max(0, scrollMaxX - 12), height: h)
-        inlineNoticeLabel.frame = CGRect(x: 10, y: 0, width: max(0, rightBtnFrame.minX - 14), height: h)
+        let noticeMaxX = voiceButton.isHidden ? (w - 14) : rightFrame.minX
+        noticeLabel.frame = CGRect(x: 14, y: 0, width: max(0, noticeMaxX - 14), height: h)
 
-        let contentSize = stackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        stackView.frame = CGRect(x: 0, y: 0, width: contentSize.width, height: h)
-        scrollView.contentSize = CGSize(width: contentSize.width, height: h)
-
-        voiceWaveContainer.frame = bounds.insetBy(dx: 8, dy: 4)
+        voiceContainer.frame = bounds
+        let barW: CGFloat = 3
+        let barGap: CGFloat = 3
+        let maxBarH = min(22, h - 14)
         for (idx, bar) in waveBars.enumerated() {
-            let bh = bar.bounds.height > 0 ? bar.bounds.height : 8
-            bar.frame = CGRect(x: CGFloat(idx) * 6 + 4, y: (voiceWaveContainer.bounds.height - bh) / 2, width: 3, height: bh)
+            let bh = max(4, maxBarH * waveLevels[idx])
+            bar.frame = CGRect(x: 16 + CGFloat(idx) * (barW + barGap), y: (h - bh) / 2, width: barW, height: bh)
         }
-        stopVoiceButton.frame = CGRect(x: voiceWaveContainer.bounds.width - 46, y: (voiceWaveContainer.bounds.height - 24) / 2, width: 44, height: 24)
-        voiceStatusLabel.frame = CGRect(x: 40, y: 0, width: max(0, stopVoiceButton.frame.minX - 46), height: voiceWaveContainer.bounds.height)
+        let stopW: CGFloat = 56
+        stopVoiceButton.frame = CGRect(x: w - stopW - 10, y: (h - 28) / 2, width: stopW, height: 28)
+        let labelX: CGFloat = 16 + 5 * (barW + barGap) + 8
+        voiceStatusLabel.frame = CGRect(x: labelX, y: 0, width: max(0, stopVoiceButton.frame.minX - labelX - 8), height: h)
     }
 
-    public func applyTheme(dark: Bool) {
-        self.isDark = dark
-        backgroundColor = ClickTypePalette.keyboardBackground(dark: dark)
-        bottomBorder.backgroundColor = ClickTypePalette.divider(dark: dark).cgColor
-        idleHintLabel.textColor = ClickTypePalette.mutedForeground(dark: dark)
-        inlineNoticeLabel.textColor = ClickTypePalette.keyForeground(dark: dark)
-
-        pinyinBadge.backgroundColor = ClickTypePalette.returnKeyBackground(dark: dark)
-        pinyinBadge.textColor = ClickTypePalette.returnKeyForeground(dark: dark)
-
-        let iconTint = ClickTypePalette.keyForeground(dark: dark)
-        voiceButton.tintColor = iconTint
-        expandButton.tintColor = iconTint
-
-        voiceStatusLabel.textColor = iconTint
-        for bar in waveBars {
-            bar.backgroundColor = iconTint
-        }
-        stopVoiceButton.backgroundColor = ClickTypePalette.returnKeyBackground(dark: dark)
-        stopVoiceButton.setTitleColor(ClickTypePalette.returnKeyForeground(dark: dark), for: .normal)
-    }
-
-    public func updateCandidates(_ candidates: [ClickTypeCandidate], segmentedPinyin: String, drawerExpanded: Bool) {
-        self.isDrawerExpanded = drawerExpanded
-        inlineNoticeLabel.isHidden = true
-
-        stackView.arrangedSubviews.forEach {
-            stackView.removeArrangedSubview($0)
-            $0.removeFromSuperview()
-        }
-
-        if candidates.isEmpty {
-            idleHintLabel.isHidden = false
-            scrollView.isHidden = true
-            pinyinBadge.isHidden = true
-            expandButton.isHidden = true
-            voiceButton.isHidden = false
-        } else {
-            idleHintLabel.isHidden = true
-            scrollView.isHidden = false
-            voiceButton.isHidden = true
-            expandButton.isHidden = false
-            let chevronName = drawerExpanded ? "chevron.up" : "chevron.down"
-            expandButton.setImage(UIImage(systemName: chevronName), for: .normal)
-
-            if !segmentedPinyin.isEmpty {
-                pinyinBadge.text = segmentedPinyin
-                pinyinBadge.isHidden = false
-            } else {
-                pinyinBadge.isHidden = true
-            }
-
-            for (idx, cand) in candidates.prefix(12).enumerated() {
-                let btn = UIButton(type: .system)
-                btn.tag = cand.id
-                btn.setTitle(cand.word, for: .normal)
-                btn.titleLabel?.font = .systemFont(ofSize: 15, weight: idx == 0 && !cand.isPrediction ? .medium : .regular)
-                btn.setTitleColor(ClickTypePalette.keyForeground(dark: isDark), for: .normal)
-                btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
-                if idx == 0 && !cand.isPrediction {
-                    btn.backgroundColor = ClickTypePalette.letterKeyBackground(dark: isDark)
-                    btn.layer.cornerRadius = 6
-                }
-                btn.addTarget(self, action: #selector(handleCandBtn(_:)), for: .touchUpInside)
-                stackView.addArrangedSubview(btn)
-            }
-        }
-        setNeedsLayout()
-    }
-
-    public func updateDictationState(_ state: OfflineWebAudioDictationController.State) {
-        switch state {
-        case .idle:
-            voiceWaveContainer.isHidden = true
-        case .starting:
-            voiceWaveContainer.isHidden = false
-            idleHintLabel.isHidden = true
-            scrollView.isHidden = true
-            voiceButton.isHidden = true
-            voiceStatusLabel.text = "正在启动本机离线听写…"
-        case .listening(let rms):
-            voiceWaveContainer.isHidden = false
-            idleHintLabel.isHidden = true
-            scrollView.isHidden = true
-            voiceButton.isHidden = true
-            voiceStatusLabel.text = "端侧离线听写中 · 0 字节联网"
-            let clamped = CGFloat(min(1.0, max(0.05, rms * 8.0)))
-            let factors: [CGFloat] = [0.55, 0.85, 1.0, 0.75, 0.5]
-            for (i, bar) in waveBars.enumerated() {
-                let targetH = max(5, 22 * clamped * factors[i])
-                bar.bounds.size.height = targetH
-            }
-            setNeedsLayout()
-        case .unavailable(let reason):
-            voiceWaveContainer.isHidden = true
-            idleHintLabel.isHidden = true
-            inlineNoticeLabel.text = reason
-            inlineNoticeLabel.isHidden = false
-            voiceButton.isHidden = false
-        }
-    }
-
+    // MARK: - Actions
     @objc private func handleCandBtn(_ sender: UIButton) {
         onSelectCandidate?(sender.tag)
     }
@@ -243,7 +278,10 @@ public final class CandidateBarAndWaveView: UIView {
     }
 
     @objc private func handleExpandTap() {
-        isDrawerExpanded.toggle()
-        onToggleDrawer?(isDrawerExpanded)
+        onToggleDrawer?()
+    }
+
+    @objc private func handleThemeTap() {
+        onTapThemeButton?()
     }
 }
