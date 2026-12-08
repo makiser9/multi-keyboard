@@ -62,6 +62,7 @@ public final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         engine.syncPreferences()
         canvasView.isShuangpin = ClickTypePreferences.shared.shuangpinEnabled
+        applyLayoutPreference()
         dictation.isModuleEnabled = ClickTypePreferences.shared.voiceModuleEnabled
         candidateBar.showsVoiceButton = dictation.isModuleEnabled
         if dictation.isModuleEnabled && hasFullAccess {
@@ -161,6 +162,12 @@ public final class KeyboardViewController: UIInputViewController {
         candidateBar.onTapVoiceButton = { [weak self] in
             self?.toggleOfflineDictation()
         }
+        candidateBar.onDismissPredictions = { [weak self] in
+            guard let self else { return }
+            self.engine.setContext("")
+            self.lastCommittedTail = ""
+            self.refreshCandidatesUI()
+        }
         candidateBar.onTapThemeButton = { [weak self] in
             self?.cycleTheme()
         }
@@ -233,6 +240,48 @@ public final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    // MARK: - Layout (全键盘 / 九键)
+    /// 中文输入是否使用九键布局
+    private var usesT9: Bool {
+        engineReady && ClickTypePreferences.shared.t9Enabled
+    }
+
+    /// 当前语言对应的字母面板：中文九键用 `.t9`，其余用 26 键
+    private var letterLayer: ClickTypeCanvasView.LayerMode {
+        (usesT9 && !canvasView.isEnglish) ? .t9 : .alpha
+    }
+
+    private var isOnLetterLayer: Bool {
+        canvasView.layerMode == .alpha || canvasView.layerMode == .t9
+    }
+
+    private func applyLayoutPreference() {
+        let wantT9 = usesT9
+        if engine.isT9 != wantT9 {
+            // 切换布局前把未上屏内容落定，引擎随后会丢弃旧按键串
+            commitPendingComposition()
+            engine.setT9(wantT9)
+        }
+        if isOnLetterLayer {
+            canvasView.setLayerMode(letterLayer)
+        }
+    }
+
+    private func toggleKeyboardLayout() {
+        guard engineReady else { return }
+        let prefs = ClickTypePreferences.shared
+        prefs.t9Enabled.toggle()
+        if canvasView.isEnglish && prefs.t9Enabled {
+            // 九键用于中文：切到九键时一并回到中文
+            canvasView.isEnglish = false
+            canvasView.shiftState = .off
+            englishForcedByField = false
+        }
+        applyLayoutPreference()
+        refreshCandidatesUI()
+        candidateBar.showNotice(prefs.t9Enabled ? "已切换为九键" : "已切换为全键盘", duration: 1.4)
+    }
+
     // MARK: - Dictation & Theme
     private func toggleOfflineDictation() {
         if isListeningVoice {
@@ -283,10 +332,10 @@ public final class KeyboardViewController: UIInputViewController {
         refreshCandidatesUI()
     }
 
-    /// 将未上屏的拼音串原样（去掉分隔符）作为字母上屏
+    /// 将未上屏的拼音串以字母形式（去掉分隔符）上屏；九键取首选解析出的拼音
     private func commitRawComposition() {
         guard !engine.rawPinyin.isEmpty else { return }
-        insertCommitted(engine.rawPinyin.replacingOccurrences(of: "'", with: ""))
+        insertCommitted(engine.compositionLiteral)
         engine.resetComposition()
         engine.setContext("")
         lastCommittedTail = ""
@@ -381,21 +430,83 @@ public final class KeyboardViewController: UIInputViewController {
             refreshCandidatesUI()
 
         case .toggle123:
-            if case .alpha = canvasView.layerMode {
+            switch canvasView.layerMode {
+            case .alpha:
+                commitPendingComposition()
                 canvasView.setLayerMode(.numbers(moreSymbols: false))
-            } else {
-                canvasView.setLayerMode(.alpha)
+            case .t9:
+                // 九键用户的 123 是九宫格数字键盘（与微信一致）
+                commitPendingComposition()
+                canvasView.setLayerMode(.numpad)
+            default:
+                canvasView.setLayerMode(letterLayer)
             }
+            refreshCandidatesUI()
 
         case .secondaryMode:
             switch canvasView.layerMode {
-            case .alpha:
+            case .alpha, .t9:
                 toggleEnglishMode()
             case .numbers:
                 canvasView.setLayerMode(.emoji)
             case .emoji:
                 canvasView.setLayerMode(.numbers(moreSymbols: false))
+            case .numpad:
+                canvasView.setLayerMode(letterLayer)
             }
+
+        case .t9Key(let digit):
+            guard engine.rawPinyin.count < Self.maxCompositionLength else { return }
+            if engine.rawPinyin.isEmpty {
+                syncContextFromProxy()
+            }
+            engine.pushKey(digit)
+            if isDrawerOpen {
+                setDrawerOpen(true)
+            }
+            refreshCandidatesUI()
+
+        case .t9One:
+            if engine.rawPinyin.isEmpty {
+                canvasView.setLayerMode(.numbers(moreSymbols: false))
+            } else {
+                engine.pushKey("'")
+                refreshCandidatesUI()
+            }
+
+        case .selectT9Option(let index):
+            engine.selectT9Option(at: index)
+            if isDrawerOpen {
+                setDrawerOpen(true)
+            }
+            refreshCandidatesUI()
+
+        case .clearComposition:
+            if !engine.rawPinyin.isEmpty {
+                engine.resetComposition()
+                setDrawerOpen(false)
+            } else {
+                // 空闲时「重输」清掉联想词
+                engine.setContext("")
+                lastCommittedTail = ""
+            }
+            refreshCandidatesUI()
+
+        case .openEmoji:
+            commitPendingComposition()
+            canvasView.setLayerMode(.emoji)
+            refreshCandidatesUI()
+
+        case .openSymbols:
+            commitPendingComposition()
+            canvasView.setLayerMode(.numbers(moreSymbols: false))
+            refreshCandidatesUI()
+
+        case .backToLetters:
+            canvasView.setLayerMode(letterLayer)
+
+        case .toggleLayout:
+            toggleKeyboardLayout()
 
         case .toggleMoreSymbols:
             if case .numbers(let more) = canvasView.layerMode {
@@ -416,7 +527,7 @@ public final class KeyboardViewController: UIInputViewController {
                 lastCommittedTail = ""
                 // 与系统键盘一致：在符号面板敲空格后自动回到字母面板
                 if case .numbers = canvasView.layerMode {
-                    canvasView.setLayerMode(.alpha)
+                    canvasView.setLayerMode(letterLayer)
                 }
                 refreshCandidatesUI()
                 updateAutoShift()
@@ -511,14 +622,24 @@ public final class KeyboardViewController: UIInputViewController {
             candidateBar.showNotice("词库未能加载，当前仅支持直接输入字母")
             return
         }
-        commitRawComposition()
+        commitPendingCompositionForLanguageSwitch()
         canvasView.isEnglish.toggle()
         englishForcedByField = false
         canvasView.shiftState = .off
+        canvasView.setLayerMode(letterLayer)
         engine.setContext("")
         lastCommittedTail = ""
         refreshCandidatesUI()
         updateAutoShift()
+    }
+
+    /// 切换中/英时的未上屏内容：全拼保留字母原样上屏（常用于临时输入英文单词），九键以首选候选上屏
+    private func commitPendingCompositionForLanguageSwitch() {
+        if engine.isT9 {
+            commitPendingComposition()
+        } else {
+            commitRawComposition()
+        }
     }
 
     /// 根据宿主输入框类型选择初始面板：数字类直接进入数字面板，网址 / 邮箱类自动切到英文
@@ -528,11 +649,16 @@ public final class KeyboardViewController: UIInputViewController {
         lastKeyboardType = type
 
         switch type {
-        case .numberPad, .phonePad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad:
+        case .numberPad, .phonePad, .decimalPad, .asciiCapableNumberPad:
+            canvasView.setLayerMode(.numpad)
+        case .numbersAndPunctuation:
             canvasView.setLayerMode(.numbers(moreSymbols: false))
         default:
-            if case .numbers = canvasView.layerMode {
-                canvasView.setLayerMode(.alpha)
+            switch canvasView.layerMode {
+            case .numbers, .numpad:
+                canvasView.setLayerMode(letterLayer)
+            default:
+                break
             }
         }
 
@@ -551,10 +677,12 @@ public final class KeyboardViewController: UIInputViewController {
             setDrawerOpen(false)
             canvasView.isEnglish = true
             englishForcedByField = true
+            if isOnLetterLayer { canvasView.setLayerMode(letterLayer) }
         } else if !wantsLatin && englishForcedByField && engineReady {
             canvasView.isEnglish = false
             canvasView.shiftState = .off
             englishForcedByField = false
+            if isOnLetterLayer { canvasView.setLayerMode(letterLayer) }
         }
     }
 
@@ -579,8 +707,11 @@ public final class KeyboardViewController: UIInputViewController {
         if isDrawerOpen && engine.candidates.isEmpty {
             setDrawerOpen(false)
         }
-        let pinyin = engine.rawPinyin.isEmpty ? "" : engine.segmentedPinyin
+        let composing = !engine.rawPinyin.isEmpty
+        let pinyin = composing ? engine.segmentedPinyin : ""
         candidateBar.setCandidates(engine.candidates, pinyin: pinyin, drawerExpanded: isDrawerOpen)
+        canvasView.isComposing = composing
+        canvasView.t9Options = (composing && engine.isT9) ? engine.t9Options : []
         syncReturnKey()
     }
 

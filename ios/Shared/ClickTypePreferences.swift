@@ -12,6 +12,7 @@ public final class ClickTypePreferences {
         static let hapticEnabled = "clicktype.pref.hapticEnabled"
         static let localLearnEnabled = "clicktype.pref.localLearnEnabled"
         static let shuangpinEnabled = "clicktype.pref.shuangpinEnabled"
+        static let keyboardLayout = "clicktype.pref.keyboardLayout"   // "qwerty" | "t9"
         static let voiceModuleEnabled = "clicktype.pref.voiceModuleEnabled"
         static let autoClearClipboard = "clicktype.pref.autoClearClipboard"
         static let techDomainPackEnabled = "clicktype.pref.techDomainPackEnabled"
@@ -92,6 +93,12 @@ public final class ClickTypePreferences {
     public var shuangpinEnabled: Bool {
         get { defaults.bool(forKey: Keys.shuangpinEnabled) }
         set { defaults.set(newValue, forKey: Keys.shuangpinEnabled) }
+    }
+
+    /// 中文键盘布局：九键或全键盘。与主题一样双写，保证键盘内长按「中/英」切换在未开启完全访问时也能保存
+    public var t9Enabled: Bool {
+        get { dualString(forKey: Keys.keyboardLayout) == "t9" }
+        set { setDualString(newValue ? "t9" : "qwerty", forKey: Keys.keyboardLayout) }
     }
 
     public var voiceModuleEnabled: Bool {

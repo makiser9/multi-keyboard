@@ -46,7 +46,7 @@ struct ContentView: View {
 
                 Picker("页面", selection: $selectedTab) {
                     Text("打字体验").tag(0)
-                    Text("主题").tag(1)
+                    Text("键盘").tag(1)
                     Text("隐私面板").tag(2)
                 }
                 .pickerStyle(.segmented)

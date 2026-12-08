@@ -8,6 +8,10 @@ public final class ClickTypeCanvasView: UIView {
 
     public enum LayerMode: Equatable {
         case alpha
+        /// 九键拼音（左侧音节/标点栏 + 3×3 字母键 + 右侧功能列）
+        case t9
+        /// 九宫格数字键盘
+        case numpad
         case numbers(moreSymbols: Bool)
         case emoji
     }
@@ -29,6 +33,19 @@ public final class ClickTypeCanvasView: UIView {
         case space
         case moveCursor(offset: Int)
         case returnKey
+        /// 九键数字键 '2'...'9'
+        case t9Key(Character)
+        /// 九键 1 键：输入中为分词，空闲时打开符号面板
+        case t9One
+        /// 清空当前拼音串（重输）
+        case clearComposition
+        case openEmoji
+        case openSymbols
+        case backToLetters
+        /// 左侧栏音节选项（索引对应 `t9Options`）
+        case selectT9Option(Int)
+        /// 长按「中/英」：在全键盘与九键之间切换
+        case toggleLayout
     }
 
     public var onKeyAction: ((KeyAction) -> Void)?
@@ -46,6 +63,10 @@ public final class ClickTypeCanvasView: UIView {
     public var showsGlobeKey: Bool = false { didSet { if oldValue != showsGlobeKey { reloadKeys() } } }
     /// 画布上方可供按键气泡伸出的高度（即候选栏高度）
     public var calloutHeadroom: CGFloat = 44
+    /// 是否有未上屏的拼音串（决定九键 1 键文案）
+    public var isComposing: Bool = false { didSet { if oldValue != isComposing { reloadKeys() } } }
+    /// 九键左侧栏的音节选项；为空时显示常用标点
+    public var t9Options: [String] = [] { didSet { if oldValue != t9Options { reloadSideColumn() } } }
 
     /// 覆盖在地球键上的透明按钮：系统要求由真实控件事件驱动 `handleInputModeList(from:with:)`
     public let globeButton = UIButton(type: .custom)
@@ -62,6 +83,14 @@ public final class ClickTypeCanvasView: UIView {
         case globe
         case space
         case returnKey
+        case t9Digit(Character)
+        case t9One
+        case clear
+        case emoji
+        case symbols
+        case back
+        /// 数字键盘上的数字 / 符号键：直接输入，无放大气泡
+        case padSymbol(String)
     }
 
     private enum KeyStyle {
@@ -118,6 +147,13 @@ public final class ClickTypeCanvasView: UIView {
     private var backspaceRepeatTimer: Timer?
     private var backspaceTicks: Int = 0
 
+    // 长按：九键数字键输入数字，「中/英」切换键盘布局
+    private var longPressTimer: Timer?
+    private var longPressFired: Bool = false
+
+    // 九键 / 数字键盘左侧可滚动栏
+    private let sideColumn = T9SideColumnView()
+
     // 空格键左右拖动实时移动光标状态
     private var spaceDragged: Bool = false
     private var spaceStartX: CGFloat = 0
@@ -142,6 +178,21 @@ public final class ClickTypeCanvasView: UIView {
         globeButton.isHidden = true
         globeButton.accessibilityLabel = "切换输入法"
         addSubview(globeButton)
+
+        sideColumn.isHidden = true
+        sideColumn.onSelect = { [weak self] index, text in
+            guard let self else { return }
+            UIDevice.current.playInputClick()
+            if ClickTypePreferences.shared.hapticEnabled {
+                self.haptic.impactOccurred()
+            }
+            if self.layerMode == .t9 && !self.t9Options.isEmpty {
+                self.onKeyAction?(.selectT9Option(index))
+            } else {
+                self.onKeyAction?(.symbol(text))
+            }
+        }
+        addSubview(sideColumn)
 
         setupDrawerOverlay()
 
@@ -181,6 +232,7 @@ public final class ClickTypeCanvasView: UIView {
         themeApplied = true
         self.theme = theme
         callout.apply(theme: theme)
+        sideColumn.apply(theme: theme)
         filterSeg.overrideUserInterfaceStyle = theme.isDark ? .dark : .light
         drawerLaidOutWidth = -1
         if isDrawerVisible {
@@ -246,6 +298,11 @@ public final class ClickTypeCanvasView: UIView {
             return
         }
         let m = currentMetrics()
+        if layerMode == .t9 || layerMode == .numpad {
+            keys = buildKeypadLayout(metrics: m, width: w)
+            return
+        }
+        sideColumn.isHidden = true
         var out: [Key] = []
 
         let usableW = w - m.sidePad * 2
@@ -294,6 +351,9 @@ public final class ClickTypeCanvasView: UIView {
             appendRow(["z", "x", "c", "v", "b", "n", "m"], row: 2,
                       startX: centeredRowStart(count: 7, keyW: kw), keyW: kw, make: letterSpec)
             out.append(Key(id: "fn:backspace", kind: .backspace, label: "", symbolName: "delete.left", frame: backspaceFrame, style: .function))
+
+        case .t9, .numpad:
+            break
 
         case .numbers(let more):
             let r1 = more ? ["【", "】", "《", "》", "#", "%", "^", "*", "+", "="]
@@ -376,6 +436,8 @@ public final class ClickTypeCanvasView: UIView {
             appendBottom("fn:sec", .secondary, label: "", symbol: "face.smiling", width: wSecondary, style: .function)
         case .emoji:
             appendBottom("fn:sec", .secondary, label: "123", symbol: nil, width: wSecondary, style: .function)
+        case .t9, .numpad:
+            break
         }
         if showsComma {
             let comma = isEnglish ? "," : "，"
@@ -399,6 +461,129 @@ public final class ClickTypeCanvasView: UIView {
             globeButton.isHidden = false
         } else {
             globeButton.isHidden = true
+        }
+    }
+
+    // MARK: - Nine-Key & Number Pad Layout
+    /// 版式：左侧栏 | 3 列主键 | 右侧功能列，底行独立。左右两列等宽，主键三列等宽
+    private func buildKeypadLayout(metrics m: Metrics, width w: CGFloat) -> [Key] {
+        var out: [Key] = []
+        let usableW = w - m.sidePad * 2
+        let sideW = floor(usableW * 0.165)
+        let keyW = (usableW - sideW * 2 - m.hGap * 4) / 3
+        let colX: (Int) -> CGFloat = { col in m.sidePad + sideW + m.hGap + CGFloat(col) * (keyW + m.hGap) }
+        let rightX = w - m.sidePad - sideW
+
+        func add(_ id: String, _ kind: KeyKind, label: String, symbol: String? = nil, frame: CGRect, style: KeyStyle) {
+            out.append(Key(id: id, kind: kind, label: label, symbolName: symbol, frame: frame, style: style))
+        }
+        func cell(_ col: Int, _ row: Int) -> CGRect {
+            CGRect(x: colX(col), y: m.rowY(row), width: keyW, height: m.keyH)
+        }
+        func right(_ row: Int) -> CGRect {
+            CGRect(x: rightX, y: m.rowY(row), width: sideW, height: m.keyH)
+        }
+
+        // 左侧栏占据前三行
+        sideColumn.frame = CGRect(x: m.sidePad, y: m.rowY(0), width: sideW, height: m.rowY(2) + m.keyH - m.rowY(0))
+        sideColumn.isHidden = false
+
+        let radius = m.compact ? min(theme.keyCornerRadius, 6) : theme.keyCornerRadius
+        sideColumn.cornerRadius = radius
+
+        let y4 = m.rowY(3)
+        var globeFrame: CGRect?
+
+        if layerMode == .t9 {
+            let groups: [[(Character, String)]] = [
+                [("1", isComposing ? "分词" : "@#"), ("2", "ABC"), ("3", "DEF")],
+                [("4", "GHI"), ("5", "JKL"), ("6", "MNO")],
+                [("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ")]
+            ]
+            for (row, items) in groups.enumerated() {
+                for (col, item) in items.enumerated() {
+                    let kind: KeyKind = item.0 == "1" ? .t9One : .t9Digit(item.0)
+                    add("t9:\(item.0)", kind, label: item.1, frame: cell(col, row), style: .character)
+                }
+            }
+            add("fn:backspace", .backspace, label: "", symbol: "delete.left", frame: right(0), style: .function)
+            add("fn:clear", .clear, label: "重输", frame: right(1), style: .function)
+            add("fn:emoji", .emoji, label: "", symbol: "face.smiling", frame: right(2), style: .function)
+
+            // 底行：[符号] [123] [地球] [空格] [中/英] [回车]
+            let middleW = keyW * 3 + m.hGap * 2
+            let smallW = floor(middleW * 0.24)
+            var x = m.sidePad
+            add("fn:symbols", .symbols, label: "符号", frame: CGRect(x: x, y: y4, width: sideW, height: m.keyH), style: .function)
+            x += sideW + m.hGap
+            add("fn:123", .layerToggle, label: "123", frame: CGRect(x: x, y: y4, width: smallW, height: m.keyH), style: .function)
+            x += smallW + m.hGap
+            var spaceW = middleW - smallW * 2 - m.hGap * 2
+            if showsGlobeKey {
+                let gw = smallW
+                globeFrame = CGRect(x: x, y: y4, width: gw, height: m.keyH)
+                add("fn:globe", .globe, label: "", symbol: "globe", frame: globeFrame!, style: .function)
+                x += gw + m.hGap
+                spaceW -= gw + m.hGap
+            }
+            let spaceLabel = spaceDragged ? "‹  移动光标  ›" : "空格"
+            add("fn:space", .space, label: spaceLabel, frame: CGRect(x: x, y: y4, width: spaceW, height: m.keyH), style: .character)
+            x += spaceW + m.hGap
+            add("fn:sec", .secondary, label: "中/英", frame: CGRect(x: x, y: y4, width: smallW, height: m.keyH), style: .function)
+        } else {
+            for row in 0..<3 {
+                for col in 0..<3 {
+                    let digit = String(row * 3 + col + 1)
+                    add("pad:\(digit)", .padSymbol(digit), label: digit, frame: cell(col, row), style: .character)
+                }
+            }
+            add("fn:backspace", .backspace, label: "", symbol: "delete.left", frame: right(0), style: .function)
+            add("pad:.", .padSymbol("."), label: ".", frame: right(1), style: .function)
+            add("pad:@", .padSymbol("@"), label: "@", frame: right(2), style: .function)
+
+            // 底行：[返回] [空格] [0（占两列）] [回车]
+            var x = m.sidePad
+            add("fn:back", .back, label: "返回", frame: CGRect(x: x, y: y4, width: sideW, height: m.keyH), style: .function)
+            x += sideW + m.hGap
+            var spaceW = keyW
+            if showsGlobeKey {
+                let gw = floor(keyW * 0.45)
+                globeFrame = CGRect(x: x, y: y4, width: gw, height: m.keyH)
+                add("fn:globe", .globe, label: "", symbol: "globe", frame: globeFrame!, style: .function)
+                x += gw + m.hGap
+                spaceW -= gw + m.hGap
+            }
+            add("fn:space", .space, label: spaceDragged ? "‹ ›" : "空格", frame: CGRect(x: x, y: y4, width: spaceW, height: m.keyH), style: .character)
+            x += spaceW + m.hGap
+            add("pad:0", .padSymbol("0"), label: "0", frame: CGRect(x: x, y: y4, width: keyW * 2 + m.hGap, height: m.keyH), style: .character)
+        }
+
+        let returnStyle: KeyStyle = (returnKeyIsAction && returnKeyEnabled) ? .accent : .function
+        add("fn:return", .returnKey, label: returnKeyTitle, frame: CGRect(x: rightX, y: y4, width: sideW, height: m.keyH), style: returnStyle)
+
+        if let gf = globeFrame {
+            globeButton.frame = gf
+            globeButton.isHidden = false
+        } else {
+            globeButton.isHidden = true
+        }
+        reloadSideColumn()
+        return out
+    }
+
+    private func reloadSideColumn() {
+        guard !sideColumn.isHidden || layerMode == .t9 || layerMode == .numpad else { return }
+        switch layerMode {
+        case .t9:
+            if !t9Options.isEmpty {
+                sideColumn.setItems(t9Options, monospaced: true)
+            } else {
+                sideColumn.setItems(["，", "。", "？", "！", "、", "：", "；", "…", "～", "“", "”"], monospaced: false)
+            }
+        case .numpad:
+            sideColumn.setItems(["+", "-", "*", "/", "=", "%", ",", ":", "#", "(", ")"], monospaced: false)
+        default:
+            break
         }
     }
 
@@ -549,8 +734,17 @@ public final class ClickTypeCanvasView: UIView {
             return
         }
 
-        if key.kind == .secondary, case .alpha = layerMode {
+        if key.kind == .secondary && (layerMode == .alpha || layerMode == .t9) {
             drawLanguageLabel(in: key.frame, primary: fg, metrics: m)
+            return
+        }
+
+        if case .t9Digit(let digit) = key.kind {
+            drawT9Key(key, digit: String(digit), color: fg, metrics: m)
+            return
+        }
+        if key.kind == .t9One {
+            drawT9Key(key, digit: "1", color: fg, metrics: m)
             return
         }
 
@@ -564,6 +758,26 @@ public final class ClickTypeCanvasView: UIView {
             return 0
         }()
         text.draw(at: CGPoint(x: key.frame.midX - size.width / 2, y: key.frame.midY - size.height / 2 - lift), withAttributes: attrs)
+    }
+
+    /// 九键字母键：居中大写字母组，右上角角标数字
+    private func drawT9Key(_ key: Key, digit: String, color: UIColor, metrics m: Metrics) {
+        let isWord = key.label.unicodeScalars.contains { $0.value > 0x7F }
+        // 四字母键（PQRS / WXYZ）略收字号，给右上角角标留出空间
+        let size: CGFloat = isWord ? 17 : (key.label.count >= 4 ? 18 : 20)
+        let font = UIFont.systemFont(ofSize: m.compact ? min(size, 17) : size, weight: .regular)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .kern: isWord ? 0 : 0.4]
+        let text = key.label as NSString
+        let textSize = text.size(withAttributes: attrs)
+        text.draw(at: CGPoint(x: key.frame.midX - textSize.width / 2, y: key.frame.midY - textSize.height / 2), withAttributes: attrs)
+
+        let badgeAttrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedDigitSystemFont(ofSize: m.compact ? 9 : 10, weight: .regular),
+            .foregroundColor: theme.secondaryText
+        ]
+        let badge = digit as NSString
+        let bs = badge.size(withAttributes: badgeAttrs)
+        badge.draw(at: CGPoint(x: key.frame.maxX - bs.width - 6, y: key.frame.minY + 4), withAttributes: badgeAttrs)
     }
 
     /// 「中/英」键：当前语言用主色，另一种用次级色，一眼可辨当前状态
@@ -591,6 +805,9 @@ public final class ClickTypeCanvasView: UIView {
             return .systemFont(ofSize: m.compact ? 18 : 21, weight: .regular)
         case .space:
             return .systemFont(ofSize: m.compact ? 14 : 15, weight: .regular)
+        case .padSymbol(let sym):
+            let isDigit = sym.count == 1 && sym.first?.isNumber == true
+            return .systemFont(ofSize: m.compact ? 20 : (isDigit ? 24 : 20), weight: .regular)
         default:
             return .systemFont(ofSize: m.compact ? 14 : 16, weight: .regular)
         }
@@ -688,14 +905,46 @@ public final class ClickTypeCanvasView: UIView {
         case .space:
             spaceStartX = pt.x
             spaceLastStepX = pt.x
+        case .t9Digit, .t9One, .secondary:
+            startLongPress(for: key)
         default:
             break
         }
         setNeedsDisplay()
     }
 
+    private func startLongPress(for key: Key) {
+        longPressTimer?.invalidate()
+        longPressFired = false
+        let keyID = key.id
+        longPressTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activeTouch != nil, self.activeKeyID == keyID, let key = self.activeKey else { return }
+                switch key.kind {
+                case .t9Digit(let digit):
+                    self.onKeyAction?(.symbol(String(digit)))
+                case .t9One:
+                    self.onKeyAction?(.symbol("1"))
+                case .secondary:
+                    guard self.layerMode == .alpha || self.layerMode == .t9 else { return }
+                    self.onKeyAction?(.toggleLayout)
+                default:
+                    return
+                }
+                self.longPressFired = true
+                if ClickTypePreferences.shared.hapticEnabled {
+                    self.haptic.impactOccurred(intensity: 0.8)
+                }
+            }
+        }
+    }
+
     private func finishActiveTouch(commit: Bool) {
         stopBackspaceRepeat()
+        longPressTimer?.invalidate()
+        longPressTimer = nil
+        let consumedByLongPress = longPressFired
+        longPressFired = false
         callout.isHidden = true
 
         let key = activeKey
@@ -713,7 +962,7 @@ public final class ClickTypeCanvasView: UIView {
             setNeedsDisplay()
         }
 
-        guard commit, let key else { return }
+        guard commit, let key, !consumedByLongPress else { return }
 
         switch key.kind {
         case .letter(let ch):
@@ -739,6 +988,13 @@ public final class ClickTypeCanvasView: UIView {
             if returnKeyEnabled {
                 onKeyAction?(.returnKey)
             }
+        case .t9Digit(let digit): onKeyAction?(.t9Key(digit))
+        case .t9One: onKeyAction?(.t9One)
+        case .clear: onKeyAction?(.clearComposition)
+        case .emoji: onKeyAction?(.openEmoji)
+        case .symbols: onKeyAction?(.openSymbols)
+        case .back: onKeyAction?(.backToLetters)
+        case .padSymbol(let sym): onKeyAction?(.symbol(sym))
         case .backspace, .globe:
             break
         }
@@ -903,5 +1159,98 @@ final class KeyCalloutView: UIView {
         label.frame = head.insetBy(dx: 4, dy: 0)
         isHidden = false
         CATransaction.commit()
+    }
+}
+
+/// 九键左侧栏：可上下滑动的音节选项 / 常用标点列表，风格与功能键一致
+@MainActor
+final class T9SideColumnView: UIView {
+    var onSelect: ((Int, String) -> Void)?
+    var cornerRadius: CGFloat = 8 {
+        didSet { layer.cornerRadius = cornerRadius }
+    }
+
+    private let scrollView = UIScrollView()
+    private var buttons: [UIButton] = []
+    private var items: [String] = []
+    private var monospaced = false
+    private var theme = ClickTypeTheme.resolve(id: .classic, dark: false)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.alwaysBounceVertical = true
+        scrollView.delaysContentTouches = false
+        addSubview(scrollView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(theme: ClickTypeTheme) {
+        self.theme = theme
+        backgroundColor = theme.functionKeyFill
+        layer.borderWidth = theme.keyStrokeWidth
+        layer.borderColor = theme.keyStroke.cgColor
+        rebuild()
+    }
+
+    func setItems(_ newItems: [String], monospaced: Bool) {
+        guard newItems != items || monospaced != self.monospaced else { return }
+        items = newItems
+        self.monospaced = monospaced
+        rebuild()
+        scrollView.setContentOffset(.zero, animated: false)
+    }
+
+    private func rebuild() {
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons.removeAll(keepingCapacity: true)
+        for (idx, text) in items.enumerated() {
+            var config = UIButton.Configuration.plain()
+            var title = AttributedString(text)
+            title.font = monospaced
+                ? UIFont.systemFont(ofSize: 16, weight: .regular)
+                : UIFont.systemFont(ofSize: 19, weight: .regular)
+            title.foregroundColor = theme.functionKeyText
+            config.attributedTitle = title
+            config.titleLineBreakMode = .byClipping
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2)
+            config.background.backgroundColor = .clear
+            let btn = UIButton(configuration: config)
+            btn.configurationUpdateHandler = { [weak self] button in
+                guard let self else { return }
+                var c = button.configuration
+                c?.background.backgroundColor = button.isHighlighted ? self.theme.functionKeyPressedFill : .clear
+                button.configuration = c
+            }
+            btn.titleLabel?.adjustsFontSizeToFitWidth = true
+            btn.titleLabel?.minimumScaleFactor = 0.6
+            btn.tag = idx
+            btn.accessibilityLabel = text
+            btn.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
+            scrollView.addSubview(btn)
+            buttons.append(btn)
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        scrollView.frame = bounds
+        // 一屏显示约 4 项，与键高节奏一致
+        let rowH = max(28, floor(bounds.height / 4))
+        for (idx, btn) in buttons.enumerated() {
+            btn.frame = CGRect(x: 0, y: CGFloat(idx) * rowH, width: bounds.width, height: rowH)
+        }
+        scrollView.contentSize = CGSize(width: bounds.width, height: CGFloat(buttons.count) * rowH)
+    }
+
+    @objc private func handleTap(_ sender: UIButton) {
+        guard sender.tag < items.count else { return }
+        onSelect?(sender.tag, items[sender.tag])
     }
 }

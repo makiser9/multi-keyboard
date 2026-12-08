@@ -8,11 +8,30 @@ struct ThemeGalleryView: View {
     let showToast: (String) -> Void
 
     @State private var selected: ClickTypeThemeID = ClickTypePreferences.shared.themeID
+    @State private var t9Enabled: Bool = ClickTypePreferences.shared.t9Enabled
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("中文键盘布局")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                    Picker("中文键盘布局", selection: $t9Enabled) {
+                        Text("全键盘").tag(false)
+                        Text("九键").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: t9Enabled) { newValue in
+                        ClickTypePreferences.shared.t9Enabled = newValue
+                        showToast(newValue ? "已切换为九键" : "已切换为全键盘")
+                    }
+                    Text("九键：左侧栏选拼音、1 键分词、长按数字键输入数字。键盘内长按「中/英」可随时切换布局。")
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+
                 VStack(alignment: .leading, spacing: 8) {
                     Text("外观")
                         .font(.footnote)

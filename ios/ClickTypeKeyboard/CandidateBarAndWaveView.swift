@@ -11,6 +11,8 @@ public final class CandidateBarAndWaveView: UIView {
     public var onTapVoiceButton: (() -> Void)?
     public var onToggleDrawer: (() -> Void)?
     public var onTapThemeButton: (() -> Void)?
+    /// 上屏后的联想词：右侧显示 ×，轻点清除
+    public var onDismissPredictions: (() -> Void)?
 
     /// 语音模块在偏好中关闭时隐藏麦克风入口
     public var showsVoiceButton: Bool = true { didSet { if oldValue != showsVoiceButton { render() } } }
@@ -173,6 +175,10 @@ public final class CandidateBarAndWaveView: UIView {
     }
 
     // MARK: - Rendering
+    private var isPredictionOnly: Bool {
+        !candidates.isEmpty && candidates.allSatisfy { $0.isPrediction }
+    }
+
     private func render() {
         let hasCandidates = !candidates.isEmpty
         let showCandidates = !isListening && hasCandidates
@@ -190,9 +196,10 @@ public final class CandidateBarAndWaveView: UIView {
         themeButton.isHidden = !idle
         voiceButton.isHidden = !(idle || showNotice) || !showsVoiceButton
 
-        let chevron = drawerExpanded ? "chevron.up" : "chevron.down"
-        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        expandButton.setImage(UIImage(systemName: chevron, withConfiguration: config), for: .normal)
+        let icon = isPredictionOnly ? "xmark" : (drawerExpanded ? "chevron.up" : "chevron.down")
+        let config = UIImage.SymbolConfiguration(pointSize: isPredictionOnly ? 13 : 15, weight: .medium)
+        expandButton.setImage(UIImage(systemName: icon, withConfiguration: config), for: .normal)
+        expandButton.accessibilityLabel = isPredictionOnly ? "关闭联想" : "展开更多候选"
 
         setNeedsLayout()
     }
@@ -282,7 +289,11 @@ public final class CandidateBarAndWaveView: UIView {
     }
 
     @objc private func handleExpandTap() {
-        onToggleDrawer?()
+        if isPredictionOnly {
+            onDismissPredictions?()
+        } else {
+            onToggleDrawer?()
+        }
     }
 
     @objc private func handleThemeTap() {

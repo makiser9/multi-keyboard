@@ -24,6 +24,9 @@ public final class ClickTypeEngineBridge: ObservableObject {
     @Published public private(set) var candidates: [ClickTypeCandidate] = []
     @Published public private(set) var segmentedPinyin: String = ""
     @Published public private(set) var rawPinyin: String = ""
+    /// 九键左侧栏的音节选项（如 96 -> wo, yo, w, x, y, z）
+    @Published public private(set) var t9Options: [String] = []
+    @Published public private(set) var isT9: Bool = false
 
     private var handle: OpaquePointer?
 
@@ -62,6 +65,28 @@ public final class ClickTypeEngineBridge: ObservableObject {
         pk_engine_set_fuzzy(h, true)
         pk_engine_set_learning_enabled(h, prefs.localLearnEnabled)
         refreshPublishedState()
+    }
+
+    /// 切换九键模式；会丢弃未上屏的拼音串
+    public func setT9(_ enabled: Bool) {
+        guard let h = handle, enabled != isT9 else { return }
+        pk_engine_set_t9(h, enabled)
+        isT9 = enabled
+        refreshPublishedState()
+    }
+
+    @discardableResult
+    public func selectT9Option(at index: Int) -> Bool {
+        guard let h = handle, index >= 0 else { return false }
+        let ok = pk_engine_t9_select_option(h, index)
+        refreshPublishedState()
+        return ok
+    }
+
+    /// 未上屏拼音的字母形式：全拼为原始按键，九键为首选解析出的拼音（去掉分隔符）
+    public var compositionLiteral: String {
+        let source = isT9 ? segmentedPinyin : rawPinyin
+        return source.replacingOccurrences(of: "'", with: "")
     }
 
     public func setContext(_ previousWord: String) {
@@ -159,6 +184,17 @@ public final class ClickTypeEngineBridge: ObservableObject {
         }
         if let rawPtr = pk_engine_raw_pinyin(h) {
             rawPinyin = String(cString: rawPtr)
+        }
+        let optionCount = Int(pk_engine_t9_option_count(h))
+        var options: [String] = []
+        options.reserveCapacity(optionCount)
+        for idx in 0..<optionCount {
+            if let ptr = pk_engine_t9_option(h, idx) {
+                options.append(String(cString: ptr))
+            }
+        }
+        if options != t9Options {
+            t9Options = options
         }
 
         let total = Int(pk_engine_candidate_count(h))
