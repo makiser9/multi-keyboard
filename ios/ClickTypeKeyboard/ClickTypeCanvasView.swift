@@ -182,6 +182,10 @@ public final class ClickTypeCanvasView: UIView {
         sideColumn.isHidden = true
         sideColumn.onSelect = { [weak self] index, text in
             guard let self else { return }
+            // 另一指仍按着主键区时，先提交那一键，保证输入顺序与按下顺序一致
+            if self.activeTouch != nil {
+                self.finishActiveTouch(commit: true)
+            }
             UIDevice.current.playInputClick()
             if ClickTypePreferences.shared.hapticEnabled {
                 self.haptic.impactOccurred()
@@ -245,6 +249,8 @@ public final class ClickTypeCanvasView: UIView {
         drawerCandidates = show ? candidates : []
         let wasVisible = isDrawerVisible
         drawerContainer.isHidden = !show
+        // 侧栏是真实子视图，抽屉展开时需一并隐藏，否则会透出在网格下方
+        sideColumn.isHidden = show || !(layerMode == .t9 || layerMode == .numpad)
         if show {
             cancelActiveTouch()
             if !wasVisible {
@@ -486,7 +492,7 @@ public final class ClickTypeCanvasView: UIView {
 
         // 左侧栏占据前三行
         sideColumn.frame = CGRect(x: m.sidePad, y: m.rowY(0), width: sideW, height: m.rowY(2) + m.keyH - m.rowY(0))
-        sideColumn.isHidden = false
+        sideColumn.isHidden = isDrawerVisible
 
         let radius = m.compact ? min(theme.keyCornerRadius, 6) : theme.keyCornerRadius
         sideColumn.cornerRadius = radius
@@ -784,7 +790,7 @@ public final class ClickTypeCanvasView: UIView {
     private func drawLanguageLabel(in frame: CGRect, primary: UIColor, metrics m: Metrics) {
         let font = UIFont.systemFont(ofSize: m.compact ? 14 : 15, weight: .regular)
         let dim = theme.secondaryText
-        let zh = isShuangpin ? "双" : "中"
+        let zh = (isShuangpin && layerMode == .alpha) ? "双" : "中"
         let str = NSMutableAttributedString()
         str.append(NSAttributedString(string: zh, attributes: [.font: font, .foregroundColor: isEnglish ? dim : primary]))
         str.append(NSAttributedString(string: "/", attributes: [.font: font, .foregroundColor: dim]))
@@ -890,6 +896,7 @@ public final class ClickTypeCanvasView: UIView {
         activeKeyID = key.id
         lastTouchPoint = pt
         spaceDragged = false
+        longPressFired = false
 
         UIDevice.current.playInputClick()
         if ClickTypePreferences.shared.hapticEnabled {
@@ -920,21 +927,24 @@ public final class ClickTypeCanvasView: UIView {
         longPressTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.activeTouch != nil, self.activeKeyID == keyID, let key = self.activeKey else { return }
+                let action: KeyAction
                 switch key.kind {
                 case .t9Digit(let digit):
-                    self.onKeyAction?(.symbol(String(digit)))
+                    action = .symbol(String(digit))
                 case .t9One:
-                    self.onKeyAction?(.symbol("1"))
+                    action = .symbol("1")
                 case .secondary:
                     guard self.layerMode == .alpha || self.layerMode == .t9 else { return }
-                    self.onKeyAction?(.toggleLayout)
+                    action = .toggleLayout
                 default:
                     return
                 }
+                // 先标记再派发：派发可能切换面板并重置触摸状态，标记必须在此之前生效
                 self.longPressFired = true
                 if ClickTypePreferences.shared.hapticEnabled {
                     self.haptic.impactOccurred(intensity: 0.8)
                 }
+                self.onKeyAction?(action)
             }
         }
     }
@@ -1212,8 +1222,10 @@ final class T9SideColumnView: UIView {
         for (idx, text) in items.enumerated() {
             var config = UIButton.Configuration.plain()
             var title = AttributedString(text)
+            // 侧栏约 56pt 宽：长音节（zhuang 等）按长度收字号，避免被裁切
+            let optionSize: CGFloat = text.count >= 6 ? 12.5 : (text.count == 5 ? 14 : 16)
             title.font = monospaced
-                ? UIFont.systemFont(ofSize: 16, weight: .regular)
+                ? UIFont.systemFont(ofSize: optionSize, weight: .regular)
                 : UIFont.systemFont(ofSize: 19, weight: .regular)
             title.foregroundColor = theme.functionKeyText
             config.attributedTitle = title

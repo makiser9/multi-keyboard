@@ -46,6 +46,8 @@ public final class KeyboardViewController: UIInputViewController {
     /// 因输入框类型（网址 / 邮箱等）而自动切到英文时置位，离开该输入框后恢复中文
     private var englishForcedByField: Bool = false
     private var lastKeyboardType: UIKeyboardType?
+    /// 用户点 × 关闭联想后，直到下一次上屏前不再从宿主文本重建联想
+    private var predictionsDismissed: Bool = false
 
     /// 单次拼音串的按键上限，超出后忽略新按键
     private static let maxCompositionLength = 48
@@ -104,6 +106,8 @@ public final class KeyboardViewController: UIInputViewController {
 
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // 主应用在分屏中改了布局偏好时，键盘仍在屏上也能跟上
+        applyLayoutPreference()
         applyFieldTraits(force: false)
         syncAppearanceAndReturnKey()
         syncContextFromProxy()
@@ -164,8 +168,8 @@ public final class KeyboardViewController: UIInputViewController {
         }
         candidateBar.onDismissPredictions = { [weak self] in
             guard let self else { return }
+            self.predictionsDismissed = true
             self.engine.setContext("")
-            self.lastCommittedTail = ""
             self.refreshCandidatesUI()
         }
         candidateBar.onTapThemeButton = { [weak self] in
@@ -247,8 +251,9 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     /// 当前语言对应的字母面板：中文九键用 `.t9`，其余用 26 键
+    /// 以引擎实际所处模式为准（而非实时读取偏好），保证面板与引擎始终一致
     private var letterLayer: ClickTypeCanvasView.LayerMode {
-        (usesT9 && !canvasView.isEnglish) ? .t9 : .alpha
+        (engine.isT9 && !canvasView.isEnglish) ? .t9 : .alpha
     }
 
     private var isOnLetterLayer: Bool {
@@ -317,6 +322,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func insertCommitted(_ text: String) {
         guard !text.isEmpty else { return }
+        predictionsDismissed = false
         textDocumentProxy.insertText(text)
     }
 
@@ -690,7 +696,7 @@ public final class KeyboardViewController: UIInputViewController {
     /// 仅当宿主文本不再以本键盘最近上屏的词结尾时（用户移动了光标、切换了输入框、应用清空了文本等），
     /// 才用光标前的文字重建引擎上下文；否则保留引擎内部更精确的词级上下文与联想结果。
     private func syncContextFromProxy() {
-        guard engine.rawPinyin.isEmpty else { return }
+        guard engine.rawPinyin.isEmpty, !predictionsDismissed else { return }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         if !lastCommittedTail.isEmpty && before.hasSuffix(lastCommittedTail) {
             return
@@ -730,7 +736,7 @@ public final class KeyboardViewController: UIInputViewController {
     private func syncReturnKey() {
         if !engine.rawPinyin.isEmpty {
             // 拼音串未上屏时，回车用于把字母原样上屏
-            canvasView.returnKeyTitle = "确认"
+            canvasView.returnKeyTitle = "确定"
             canvasView.returnKeyIsAction = false
             canvasView.returnKeyEnabled = true
             return
