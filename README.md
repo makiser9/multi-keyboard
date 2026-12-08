@@ -10,6 +10,8 @@
 
 ---
 
+<img src="docs/app-icon.png" width="96" alt="ClickType 图标">
+
 ## 键盘主题
 
 键盘内置三套主题，每套都有浅色与深色两种外观，版式遵循 iOS 系统键盘规范（3pt 边距、6pt 键间距、54pt 行距、SF Symbols 图标、动作型回车使用强调色）：

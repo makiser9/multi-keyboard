@@ -23,12 +23,13 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 // 顶栏品牌
                 HStack(spacing: 10) {
-                    Image(systemName: "keyboard")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color(UIColor.systemBackground))
-                        .frame(width: 32, height: 32)
-                        .background(Color.primary)
+                    // 与桌面图标同一个标志：键帽上的「中」，一竖是输入光标
+                    Image("BrandMark")
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 34, height: 34)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text("ClickType")

@@ -21,6 +21,7 @@
 		A1000012 /* clicktype.pkdict in Resources */ = {isa = PBXBuildFile; fileRef = B1000012; };
 		A1000014 /* ClickTypeTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000016; };
 		A1000015 /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000017; };
+		A1000016 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B1000018; };
 		A1000013 /* ClickTypeKeyboard.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C1000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 
 		A2000001 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000001; };
@@ -80,6 +81,7 @@
 		B1000015 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClickTypeApp/ClickTypeApp.entitlements; sourceTree = "<group>"; };
 		B1000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shared/ClickTypeTheme.swift; sourceTree = "<group>"; };
 		B1000017 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeApp/ThemeGalleryView.swift; sourceTree = "<group>"; };
+		B1000018 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = ClickTypeApp/Assets.xcassets; sourceTree = "<group>"; };
 
 		B2000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/KeyboardViewController.swift; sourceTree = "<group>"; };
 		B2000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickTypeKeyboard/ClickTypeCanvasView.swift; sourceTree = "<group>"; };
@@ -96,7 +98,7 @@
 		G0000001 = {
 			isa = PBXGroup;
 			children = (
-				B1000001, B1000002, B1000003, B1000004, B1000017, B1000014, B1000015,
+				B1000001, B1000002, B1000003, B1000004, B1000017, B1000018, B1000014, B1000015,
 				B2000001, B2000002, B2000003, B2000004, B2000005, B2000006,
 				B1000005, B1000006, B1000016, B1000013,
 				B1000007, B1000008, B1000009, B1000010, B1000011, B1000012,
@@ -164,7 +166,7 @@
 		P1000002 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A1000012);
+			files = (A1000012, A1000016);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		P2000002 /* Resources */ = {
@@ -215,6 +217,7 @@
 		K1000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ClickTypeApp/ClickTypeApp.entitlements;
 				INFOPLIST_FILE = ClickTypeApp/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = app.clicktype.offline;
