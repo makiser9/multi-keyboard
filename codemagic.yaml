@@ -132,10 +132,10 @@ workflows:
             NEXT=1
           fi
           # A rejected upload still burns its build number but is invisible to the lookup,
-          # so never go below Codemagic's own counter or a floor of 10.
+          # so never go below Codemagic's own counter or a floor of 11.
           CM_NUM="${BUILD_NUMBER:-0}"
           printf '%s' "$CM_NUM" | grep -Eq '^[0-9]+$' || CM_NUM=0
-          for n in "$CM_NUM" 10; do
+          for n in "$CM_NUM" 11; do
             if [ "$n" -gt "$NEXT" ]; then NEXT="$n"; fi
           done
           echo "Using CFBundleVersion=${NEXT}"
