@@ -2,7 +2,7 @@ import CoreText
 import SwiftUI
 import UIKit
 
-/// 主题画廊：六套键盘主题的所见即所得预览 + 外观（跟随系统 / 浅色 / 深色）选择。
+/// 主题画廊：九套键盘主题的所见即所得预览 + 外观（跟随系统 / 浅色 / 深色）选择。
 /// 预览与键盘扩展共用同一份 `ClickTypeTheme` 参数，颜色与圆角完全一致。
 struct ThemeGalleryView: View {
     @Binding var appearance: String
@@ -217,7 +217,7 @@ private struct KeyboardThemePreview: View {
         case .classic: return .regular
         case .ink: return .light
         case .aurora: return .medium
-        case .carbon, .aluminum: return .regular
+        case .carbon, .aluminum, .blush, .butter, .mint: return .regular
         case .paper: return .light
         }
     }

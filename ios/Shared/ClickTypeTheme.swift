@@ -1,6 +1,6 @@
 import UIKit
 
-/// ClickType 主题标识：六套风格，各自带浅色 / 深色两种外观
+/// ClickType 主题标识：九套风格。前六套各自带浅色 / 深色两种外观；浅粉、浅黄、浅绿是浅色系主题，深色模式下也保持浅色
 public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
     /// 经典：贴近 iOS 系统键盘的灰阶层级与系统蓝强调色
     case classic
@@ -14,6 +14,12 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
     case paper
     /// 铝：铝灰底、细内描边键位、陶橙强调色
     case aluminum
+    /// 浅粉：粉嫩的浅色系
+    case blush
+    /// 浅黄：奶油黄的浅色系
+    case butter
+    /// 浅绿：薄荷绿的浅色系
+    case mint
 
     public var id: String { rawValue }
 
@@ -25,6 +31,9 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
         case .carbon: return "炭"
         case .paper: return "纸"
         case .aluminum: return "铝"
+        case .blush: return "浅粉"
+        case .butter: return "浅黄"
+        case .mint: return "浅绿"
         }
     }
 
@@ -36,6 +45,9 @@ public enum ClickTypeThemeID: String, CaseIterable, Identifiable {
         case .carbon: return "深炭灰，无边框键位，哑琥珀强调"
         case .paper: return "暖白，细线分隔，灰青强调"
         case .aluminum: return "铝灰，细描边键位，陶橙强调"
+        case .blush: return "粉嫩的浅粉底，奶白键位"
+        case .butter: return "柔和的奶油黄底，奶白键位"
+        case .mint: return "清淡的薄荷绿底，奶白键位"
         }
     }
 
@@ -258,6 +270,51 @@ public struct ClickTypeTheme {
                 calloutFill: rgb(0x44464A),
                 candidateHighlightFill: rgb(0x333437)
             )
+        case (.blush, _):
+            // 浅色系主题：深色模式下也用同一套浅色
+            return ClickTypeTheme(
+                id: id, isDark: false,
+                backgroundTop: rgb(0xFBE4EA), backgroundBottom: rgb(0xFBE4EA),
+                keyFill: rgb(0xFFF7F9), keyPressedFill: rgb(0xF6D3DC), keyText: rgb(0x4A2E38),
+                functionKeyFill: rgb(0xF5CFD9), functionKeyPressedFill: rgb(0xFFF7F9), functionKeyText: rgb(0x4A2E38),
+                accentFill: rgb(0xF2A7BD), accentText: rgb(0x4A2E38),
+                secondaryText: rgb(0x4A2E38, 0.55), separator: rgb(0x4A2E38, 0.10),
+                keyStroke: .clear, keyStrokeWidth: 0,
+                keyShadow: .clear, keyShadowBlur: 0,
+                keyCornerRadius: 8,
+                calloutFill: .white,
+                candidateHighlightFill: rgb(0xFFF7F9)
+            )
+        case (.butter, _):
+            // 浅色系主题：深色模式下也用同一套浅色
+            return ClickTypeTheme(
+                id: id, isDark: false,
+                backgroundTop: rgb(0xFBF1CF), backgroundBottom: rgb(0xFBF1CF),
+                keyFill: rgb(0xFFFBEC), keyPressedFill: rgb(0xF3E3A8), keyText: rgb(0x4A3F1E),
+                functionKeyFill: rgb(0xF3E2A6), functionKeyPressedFill: rgb(0xFFFBEC), functionKeyText: rgb(0x4A3F1E),
+                accentFill: rgb(0xF1D272), accentText: rgb(0x4A3F1E),
+                secondaryText: rgb(0x4A3F1E, 0.55), separator: rgb(0x4A3F1E, 0.10),
+                keyStroke: .clear, keyStrokeWidth: 0,
+                keyShadow: .clear, keyShadowBlur: 0,
+                keyCornerRadius: 8,
+                calloutFill: .white,
+                candidateHighlightFill: rgb(0xFFFBEC)
+            )
+        case (.mint, _):
+            // 浅色系主题：深色模式下也用同一套浅色
+            return ClickTypeTheme(
+                id: id, isDark: false,
+                backgroundTop: rgb(0xDFF0E2), backgroundBottom: rgb(0xDFF0E2),
+                keyFill: rgb(0xF6FBF6), keyPressedFill: rgb(0xC9E3CE), keyText: rgb(0x243B2B),
+                functionKeyFill: rgb(0xC7E2CC), functionKeyPressedFill: rgb(0xF6FBF6), functionKeyText: rgb(0x243B2B),
+                accentFill: rgb(0x9AD3AB), accentText: rgb(0x243B2B),
+                secondaryText: rgb(0x243B2B, 0.55), separator: rgb(0x243B2B, 0.10),
+                keyStroke: .clear, keyStrokeWidth: 0,
+                keyShadow: .clear, keyShadowBlur: 0,
+                keyCornerRadius: 8,
+                calloutFill: .white,
+                candidateHighlightFill: rgb(0xF6FBF6)
+            )
         }
     }
 
@@ -282,7 +339,7 @@ public extension ClickTypeTheme {
         case .classic: return .regular
         case .ink: return .light
         case .aurora: return .medium
-        case .carbon, .aluminum: return .regular
+        case .carbon, .aluminum, .blush, .butter, .mint: return .regular
         case .paper: return .light
         }
     }
